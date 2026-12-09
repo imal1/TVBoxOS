@@ -1,0 +1,975 @@
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/components/GlassTabBar.kt b/app/src/main/java/com/github/tvbox/osc/compose/components/GlassTabBar.kt
+index f7331478..319fb2e0 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/components/GlassTabBar.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/components/GlassTabBar.kt
+@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
+ import androidx.compose.animation.core.animateFloatAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.focusGroup
+ import androidx.compose.foundation.focusable
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -20,8 +21,8 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusProperties
+ import androidx.compose.ui.focus.focusRequester
+-import androidx.compose.ui.focus.focusRestorer
+ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+@@ -45,7 +46,8 @@ fun GlassTabBar(
+     onSelect: (Int) -> Unit,
+     hazeState: HazeState,
+     modifier: Modifier = Modifier,
+-    firstTabFocus: FocusRequester? = null,
++    tabFocusRequesters: List<FocusRequester> = emptyList(),
++    downFocusRequester: FocusRequester? = null,
+ ) {
+     val shape = RoundedCornerShape(TvTokens.Radius.tabBar)
+     val glassStyle = remember {
+@@ -63,21 +65,35 @@ fun GlassTabBar(
+             shape(shape)
+         }
+     }
++    val selectedRequester = tabFocusRequesters.getOrNull(selectedIndex)
+     Row(
+         modifier = modifier
+             .height(TvTokens.Spacing.tabBarHeight)
+             .hazeGlass(input = HazeInput.Backdrop(hazeState), style = glassStyle)
+             .padding(TvTokens.Spacing.tabBarPadding)
+-            .focusRestorer(),
++            .focusProperties {
++                onEnter = {
++                    if (selectedRequester != null) {
++                        runCatching { selectedRequester.requestFocus() }
++                    }
++                }
++            }
++            .focusGroup(),
+         horizontalArrangement = Arrangement.spacedBy(TvTokens.Spacing.tabGap),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+         tabs.forEachIndexed { index, title ->
++            val tabModifier = Modifier
++                .then(tabFocusRequesters.getOrNull(index)?.let { Modifier.focusRequester(it) } ?: Modifier)
++                .then(
++                    if (downFocusRequester != null) Modifier.focusProperties { down = downFocusRequester }
++                    else Modifier,
++                )
+             GlassTab(
+                 title = title,
+                 selected = index == selectedIndex,
+                 onFocused = { onSelect(index) },
+-                modifier = if (index == 0 && firstTabFocus != null) Modifier.focusRequester(firstTabFocus) else Modifier,
++                modifier = tabModifier,
+             )
+         }
+     }
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/components/Shelf.kt b/app/src/main/java/com/github/tvbox/osc/compose/components/Shelf.kt
+index 8c112f2b..8262246a 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/components/Shelf.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/components/Shelf.kt
+@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
++import androidx.compose.runtime.withFrameNanos
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -134,8 +135,12 @@ fun PosterCard(
+     val focusRequester = remember { FocusRequester() }
+     LaunchedEffect(requestFocus) {
+         if (requestFocus) {
+-            runCatching { focusRequester.requestFocus() }
+-            onFocusRequested()
++            if (focused) {
++                onFocusRequested()
++            } else {
++                withFrameNanos { }
++                runCatching { focusRequester.requestFocus() }
++            }
+         }
+     }
+     val floatSpring = spring<Float>(TvTokens.Focus.springDampingRatio, TvTokens.Focus.springStiffness)
+@@ -162,6 +167,7 @@ fun PosterCard(
+             .focusRequester(focusRequester)
+             .onFocusChanged {
+                 focused = it.isFocused
++                if (it.isFocused && requestFocus) onFocusRequested()
+                 onFocusChanged(it.isFocused)
+             }
+             .clickable(
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/data/AppSession.kt b/app/src/main/java/com/github/tvbox/osc/compose/data/AppSession.kt
+index 9901c97b..3fcb58fd 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/data/AppSession.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/data/AppSession.kt
+@@ -32,6 +32,8 @@ object AppSession {
+             result
+         }
+ 
++    fun isConfigReady(): Boolean = configResult == LegacySources.ConfigResult.Ready
++
+     /** 配置已在设置中修改：下次进入主界面时重新加载。 */
+     fun invalidate() {
+         configResult = null
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/data/LegacySources.kt b/app/src/main/java/com/github/tvbox/osc/compose/data/LegacySources.kt
+index 289166d0..9005c866 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/data/LegacySources.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/data/LegacySources.kt
+@@ -120,17 +120,17 @@ object LegacySources {
+         RoomDataManger.getAllVodCollect().orEmpty()
+     }
+ 
+-    /** 订阅 LiveData 后发起请求，取第一个结果；超时返回 null。 */
++    /** 订阅 LiveData 后发起请求，取第一个结果；超时或明确返回 null 时返回 null。 */
+     internal suspend fun <T> awaitResult(
+-        liveData: LiveData<T>,
++        liveData: LiveData<T?>,
+         timeoutMs: Long = REQUEST_TIMEOUT_MS,
+         request: () -> Unit,
+     ): T? =
+         withContext(Dispatchers.Main) {
+             withTimeoutOrNull(timeoutMs) {
+                 suspendCancellableCoroutine { cont ->
+-                    val observer = object : Observer<T> {
+-                        override fun onChanged(value: T) {
++                    val observer = object : Observer<T?> {
++                        override fun onChanged(value: T?) {
+                             liveData.removeObserver(this)
+                             if (cont.isActive) cont.resume(value)
+                         }
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/main/MainActivity.kt b/app/src/main/java/com/github/tvbox/osc/compose/main/MainActivity.kt
+index 19820ac7..c19c1c13 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/main/MainActivity.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/main/MainActivity.kt
+@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
+ import androidx.compose.animation.scaleIn
+ import androidx.compose.animation.scaleOut
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.focusGroup
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+@@ -28,9 +29,13 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.compose.LocalLifecycleOwner
++import androidx.lifecycle.compose.currentStateAsState
+ import androidx.navigation.NavType
+ import androidx.navigation.compose.NavHost
+ import androidx.navigation.navArgument
+@@ -47,6 +52,8 @@ import com.github.tvbox.osc.compose.home.HomeTab
+ import com.github.tvbox.osc.compose.image.newTvImageLoader
+ import com.github.tvbox.osc.compose.lan.PushScreen
+ import com.github.tvbox.osc.compose.lan.TransferScreen
++import com.github.tvbox.osc.compose.mine.MINE_FOCUS_PUSH
++import com.github.tvbox.osc.compose.mine.MINE_FOCUS_TRANSFER
+ import com.github.tvbox.osc.compose.mine.MineTab
+ import com.github.tvbox.osc.compose.movies.MoviesTab
+ import com.github.tvbox.osc.compose.search.SearchTab
+@@ -193,11 +200,16 @@ private fun MainScreen(
+     val context = LocalContext.current
+     val hazeState = rememberHazeState()
+     val tabStateHolder = rememberSaveableStateHolder()
+-    val firstTabFocus = remember { FocusRequester() }
+-    var selectedTab by rememberSaveable { mutableStateOf(TAB_HOME) }
++    val tabFocusRequesters = remember { List(Tabs.size) { FocusRequester() } }
++    val contentFocus = remember { FocusRequester() }
++    var selectedTab by rememberSaveable { mutableStateOf(if (pendingSearch != null) TAB_SEARCH else TAB_HOME) }
+     var tabBarHasFocus by remember { mutableStateOf(true) }
+-    // 从详情页返回时，焦点回到进入前的卡片
++    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
++    // 从详情/推送/传输页返回时，焦点回到进入前的卡片或按钮
+     var restoreFocusKey by rememberSaveable { mutableStateOf<String?>(null) }
++    // 即将离开 MainScreen（退场动画期间）时不要把 restoreFocusKey 立刻喂给当前已聚焦的卡片/按钮
++    var navigatingAway by remember { mutableStateOf(false) }
++    val activeRestoreKey = restoreFocusKey.takeIf { !navigatingAway && lifecycleState == Lifecycle.State.RESUMED }
+     val openSettings = { LegacyNavigator.openSettings(context) }
+     // 搜索 tab 待搜索的关键词：来自其他页面（Intent）或无详情的卡片（如豆瓣推荐）
+     var searchQuery by remember { mutableStateOf<String?>(null) }
+@@ -205,11 +217,13 @@ private fun MainScreen(
+         if (pendingSearch != null) {
+             if (pendingSearch.isNotBlank()) searchQuery = pendingSearch
+             selectedTab = TAB_SEARCH
++            runCatching { tabFocusRequesters[TAB_SEARCH].requestFocus() }
+             onPendingSearchConsumed()
+         }
+     }
+     val openItem: (PosterItem) -> Unit = { item ->
+         if (LegacyNavigator.hasDetail(item)) {
++            navigatingAway = true
+             restoreFocusKey = item.id
+             onOpenDetail(item)
+         } else {
+@@ -218,9 +232,9 @@ private fun MainScreen(
+         }
+     }
+ 
+-    // tvOS 习惯：内容区按返回先回到 tab bar，在 tab bar 上再按返回才退出
++    // tvOS 习惯：内容区按返回先回到当前选中的 tab，在 tab bar 上再按返回才退出
+     BackHandler {
+-        if (tabBarHasFocus) onExit() else firstTabFocus.requestFocus()
++        if (tabBarHasFocus) onExit() else runCatching { tabFocusRequesters[selectedTab].requestFocus() }
+     }
+ 
+     Box(
+@@ -231,35 +245,45 @@ private fun MainScreen(
+         Box(
+             modifier = Modifier
+                 .fillMaxSize()
+-                .hazeSource(hazeState),
++                .hazeSource(hazeState)
++                .focusRequester(contentFocus)
++                .focusGroup(),
+         ) {
+             tabStateHolder.SaveableStateProvider(selectedTab) {
+                 when (selectedTab) {
+                     TAB_HOME -> HomeTab(
+                         onOpenItem = openItem,
+                         onOpenSettings = openSettings,
+-                        restoreFocusKey = restoreFocusKey,
++                        restoreFocusKey = activeRestoreKey,
+                         onFocusRestored = { restoreFocusKey = null },
+                     )
+                     TAB_MOVIES -> MoviesTab(
+                         onOpenItem = openItem,
+                         onOpenSettings = openSettings,
+-                        restoreFocusKey = restoreFocusKey,
++                        restoreFocusKey = activeRestoreKey,
+                         onFocusRestored = { restoreFocusKey = null },
+                     )
+                     TAB_SEARCH -> SearchTab(
+                         onOpenItem = openItem,
+                         externalQuery = searchQuery,
+                         onExternalQueryConsumed = { searchQuery = null },
+-                        restoreFocusKey = restoreFocusKey,
++                        restoreFocusKey = activeRestoreKey,
+                         onFocusRestored = { restoreFocusKey = null },
+                     )
+                     TAB_LIVE -> LivePlaceholder(onOpenLive = { LegacyNavigator.openLive(context) })
+                     TAB_MINE -> MineTab(
+                         onOpenDetail = openItem,
+-                        onOpenPush = { onOpenRoute(AppRoutes.PUSH) },
+-                        onOpenTransfer = { onOpenRoute(AppRoutes.TRANSFER) },
+-                        restoreFocusKey = restoreFocusKey,
++                        onOpenPush = {
++                            navigatingAway = true
++                            restoreFocusKey = MINE_FOCUS_PUSH
++                            onOpenRoute(AppRoutes.PUSH)
++                        },
++                        onOpenTransfer = {
++                            navigatingAway = true
++                            restoreFocusKey = MINE_FOCUS_TRANSFER
++                            onOpenRoute(AppRoutes.TRANSFER)
++                        },
++                        restoreFocusKey = activeRestoreKey,
+                         onFocusRestored = { restoreFocusKey = null },
+                     )
+                     else -> EmptyTab(Tabs[selectedTab])
+@@ -270,9 +294,13 @@ private fun MainScreen(
+         GlassTabBar(
+             tabs = Tabs,
+             selectedIndex = selectedTab,
+-            onSelect = { selectedTab = it },
++            onSelect = {
++                if (it != selectedTab) restoreFocusKey = null
++                selectedTab = it
++            },
+             hazeState = hazeState,
+-            firstTabFocus = firstTabFocus,
++            tabFocusRequesters = tabFocusRequesters,
++            downFocusRequester = contentFocus,
+             modifier = Modifier
+                 .align(Alignment.TopCenter)
+                 .padding(top = TvTokens.Spacing.screenTop)
+@@ -281,7 +309,9 @@ private fun MainScreen(
+     }
+ 
+     LaunchedEffect(Unit) {
+-        if (restoreFocusKey == null) runCatching { firstTabFocus.requestFocus() }
++        // 当前标签始终可用。恢复的卡片或按钮在页面恢复交互且完成布局后接手焦点。
++        val initialTab = if (pendingSearch != null) TAB_SEARCH else selectedTab
++        runCatching { tabFocusRequesters[initialTab].requestFocus() }
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/mine/MineTab.kt b/app/src/main/java/com/github/tvbox/osc/compose/mine/MineTab.kt
+index 4742c15a..07860693 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/mine/MineTab.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/mine/MineTab.kt
+@@ -14,16 +14,22 @@ import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.LazyRow
+ import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.rememberLazyListState
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
++import androidx.compose.runtime.withFrameNanos
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.focus.focusRestorer
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.window.Dialog
+@@ -40,6 +46,9 @@ import com.github.tvbox.osc.compose.nav.LegacyNavigator
+ import com.github.tvbox.osc.compose.theme.TvTokens
+ import com.github.tvbox.osc.util.ScreenUtils
+ 
++internal const val MINE_FOCUS_PUSH = "mine|push"
++internal const val MINE_FOCUS_TRANSFER = "mine|transfer"
++
+ private sealed interface PendingConfirm {
+     data class DeleteHistory(val item: PosterItem) : PendingConfirm
+     data class DeleteFavorite(val item: PosterItem) : PendingConfirm
+@@ -65,6 +74,30 @@ fun MineTab(
+     var editHistory by remember { mutableStateOf(false) }
+     var editFavorites by remember { mutableStateOf(false) }
+     var confirm by remember { mutableStateOf<PendingConfirm?>(null) }
++    val listState = rememberLazyListState()
++    val pushFocus = remember { FocusRequester() }
++    val transferFocus = remember { FocusRequester() }
++    var pushFocused by remember { mutableStateOf(false) }
++    var transferFocused by remember { mutableStateOf(false) }
++
++    LaunchedEffect(restoreFocusKey) {
++        when (restoreFocusKey) {
++            MINE_FOCUS_PUSH -> {
++                if (pushFocused) onFocusRestored()
++                else {
++                    withFrameNanos { }
++                    runCatching { pushFocus.requestFocus() }
++                }
++            }
++            MINE_FOCUS_TRANSFER -> {
++                if (transferFocused) onFocusRestored()
++                else {
++                    withFrameNanos { }
++                    runCatching { transferFocus.requestFocus() }
++                }
++            }
++        }
++    }
+ 
+     LifecycleResumeEffect(Unit) {
+         viewModel.refresh()
+@@ -72,6 +105,7 @@ fun MineTab(
+     }
+ 
+     LazyColumn(
++        state = listState,
+         modifier = Modifier.fillMaxSize(),
+         contentPadding = PaddingValues(top = TvTokens.Spacing.contentTop, bottom = 48.dp),
+         verticalArrangement = Arrangement.spacedBy(TvTokens.Spacing.shelfGap),
+@@ -85,10 +119,26 @@ fun MineTab(
+             ) {
+                 Button(onClick = { LegacyNavigator.openSettings(context) }) { Text("设置") }
+                 OutlinedButton(onClick = { LegacyNavigator.openLive(context) }) { Text("直播") }
+-                OutlinedButton(onClick = onOpenPush) { Text("推送") }
++                OutlinedButton(
++                    onClick = onOpenPush,
++                    modifier = Modifier
++                        .focusRequester(pushFocus)
++                        .onFocusChanged {
++                            pushFocused = it.isFocused
++                            if (it.isFocused && restoreFocusKey == MINE_FOCUS_PUSH) onFocusRestored()
++                        },
++                ) { Text("推送") }
+                 // 与上游一致：文件传输仅在电视或盒子设备上提供
+                 if (remember { ScreenUtils.isTv(context) }) {
+-                    OutlinedButton(onClick = onOpenTransfer) { Text("传输") }
++                    OutlinedButton(
++                        onClick = onOpenTransfer,
++                        modifier = Modifier
++                            .focusRequester(transferFocus)
++                            .onFocusChanged {
++                                transferFocused = it.isFocused
++                                if (it.isFocused && restoreFocusKey == MINE_FOCUS_TRANSFER) onFocusRestored()
++                            },
++                    ) { Text("传输") }
+                 }
+             }
+         }
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/search/SearchTab.kt b/app/src/main/java/com/github/tvbox/osc/compose/search/SearchTab.kt
+index 1f201956..232dbdc7 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/search/SearchTab.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/search/SearchTab.kt
+@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.focus.focusRestorer
+ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.platform.LocalContext
+@@ -69,10 +71,13 @@ fun SearchTab(
+     val activity = LocalContext.current as Activity
+     val state by viewModel.state.collectAsStateWithLifecycle()
+     var showSourcePicker by remember { mutableStateOf(false) }
++    val sourcePickerFocus = remember { FocusRequester() }
++    val resetButtonFocus = remember { FocusRequester() }
++    var focusResetOnResults by remember { mutableStateOf(false) }
+     LaunchedEffect(Unit) { viewModel.start(activity) }
+     LaunchedEffect(externalQuery) {
+         if (!externalQuery.isNullOrBlank()) {
+-            viewModel.searchExternal(externalQuery)
++            viewModel.searchExternal(activity, externalQuery)
+             onExternalQueryConsumed()
+         }
+     }
+@@ -89,18 +94,49 @@ fun SearchTab(
+             horizontalArrangement = Arrangement.spacedBy(16.dp),
+         ) {
+             Box(Modifier.weight(1f)) { QueryField(state.input) }
+-            OutlinedButton(onClick = { showSourcePicker = true }) { Text("搜索源") }
++            OutlinedButton(
++                onClick = { showSourcePicker = true },
++                modifier = Modifier.focusRequester(sourcePickerFocus),
++            ) { Text("搜索源") }
+         }
+         Keyboard(
+             onKey = viewModel::type,
+             onBackspace = viewModel::backspace,
+             onClear = viewModel::clearInput,
+-            onSearch = { viewModel.search(state.input) },
++            onSearch = { viewModel.search(activity, state.input) },
+         )
+         if (state.searchedWord == null) {
+-            WordsPanel(state, onPick = viewModel::search, onClearHistory = viewModel::clearHistory)
++            WordsPanel(
++                state = state,
++                onPick = { word ->
++                    // 先把焦点移到不会被卸载的锚点，避免 WordsPanel 卸载时焦点脱出搜索页
++                    runCatching { sourcePickerFocus.requestFocus() }
++                    focusResetOnResults = true
++                    viewModel.search(activity, word)
++                },
++                onClearHistory = {
++                    runCatching { sourcePickerFocus.requestFocus() }
++                    viewModel.clearHistory()
++                },
++            )
+         } else {
+-            ResultsPanel(state, onOpenItem, viewModel::resetResults, restoreFocusKey, onFocusRestored)
++            LaunchedEffect(state.searchedWord, focusResetOnResults) {
++                if (focusResetOnResults && restoreFocusKey == null) {
++                    focusResetOnResults = false
++                    runCatching { resetButtonFocus.requestFocus() }
++                }
++            }
++            ResultsPanel(
++                state = state,
++                onOpenItem = onOpenItem,
++                onReset = {
++                    runCatching { sourcePickerFocus.requestFocus() }
++                    viewModel.resetResults()
++                },
++                resetButtonFocus = resetButtonFocus,
++                restoreFocusKey = restoreFocusKey,
++                onFocusRestored = onFocusRestored,
++            )
+         }
+     }
+ 
+@@ -271,6 +307,7 @@ private fun ResultsPanel(
+     state: SearchUiState,
+     onOpenItem: (PosterItem) -> Unit,
+     onReset: () -> Unit,
++    resetButtonFocus: FocusRequester,
+     restoreFocusKey: String?,
+     onFocusRestored: () -> Unit,
+ ) {
+@@ -281,6 +318,8 @@ private fun ResultsPanel(
+             horizontalArrangement = Arrangement.spacedBy(16.dp),
+         ) {
+             val progress = when {
++                state.waitingForConfig -> "正在加载数据源配置…"
++                state.configError != null -> state.configError
+                 state.totalSources == 0 -> "没有可搜索的数据源"
+                 state.searching -> "正在搜索 ${state.finishedSources}/${state.totalSources} 个数据源"
+                 else -> "已搜索 ${state.totalSources} 个数据源"
+@@ -290,7 +329,10 @@ private fun ResultsPanel(
+                 style = MaterialTheme.typography.titleLarge,
+                 color = TvTokens.Colors.onBackgroundSecondary,
+             )
+-            OutlinedButton(onClick = onReset) { Text("重新输入") }
++            OutlinedButton(
++                onClick = onReset,
++                modifier = Modifier.focusRequester(resetButtonFocus),
++            ) { Text("重新输入") }
+         }
+         when {
+             state.results.isNotEmpty() -> LazyVerticalGrid(
+@@ -318,8 +360,19 @@ private fun ResultsPanel(
+                     )
+                 }
+             }
++            state.waitingForConfig -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
++                Text("正在加载数据源配置…", style = MaterialTheme.typography.headlineMedium, color = TvTokens.Colors.onBackgroundSecondary)
++            }
++            state.configError != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
++                Text(state.configError, style = MaterialTheme.typography.headlineMedium, color = TvTokens.Colors.onBackgroundSecondary)
++            }
+             !state.searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+-                Text("没有找到相关内容", style = MaterialTheme.typography.headlineMedium, color = TvTokens.Colors.onBackgroundSecondary)
++                val emptyText = if (state.totalSources > 0 && state.failedSources == state.totalSources) {
++                    "搜索失败，请稍后重试"
++                } else {
++                    "没有找到相关内容"
++                }
++                Text(emptyText, style = MaterialTheme.typography.headlineMedium, color = TvTokens.Colors.onBackgroundSecondary)
+             }
+         }
+     }
+diff --git a/app/src/main/java/com/github/tvbox/osc/compose/search/SearchViewModel.kt b/app/src/main/java/com/github/tvbox/osc/compose/search/SearchViewModel.kt
+index d04f3371..2610d7bb 100644
+--- a/app/src/main/java/com/github/tvbox/osc/compose/search/SearchViewModel.kt
++++ b/app/src/main/java/com/github/tvbox/osc/compose/search/SearchViewModel.kt
+@@ -29,9 +29,11 @@ data class SearchUiState(
+     val totalSources: Int = 0,
+     val finishedSources: Int = 0,
+     val failedSources: Int = 0,
++    val waitingForConfig: Boolean = false,
++    val configError: String? = null,
+     val notConfigured: Boolean = false,
+ ) {
+-    val searching: Boolean get() = searchedWord != null && finishedSources < totalSources
++    val searching: Boolean get() = searchedWord != null && (waitingForConfig || finishedSources < totalSources)
+ }
+ 
+ /** 搜索 tab：遥控器键盘输入、拼音联想、热搜与历史、跨数据源聚合搜索。 */
+@@ -65,7 +67,23 @@ class SearchViewModel : ViewModel() {
+     fun clearInput() = setInput("")
+ 
+     private fun setInput(value: String) {
+-        _state.update { it.copy(input = value) }
++        if (_state.value.waitingForConfig) {
++            searchJob?.cancel()
++            _state.update {
++                it.copy(
++                    input = value,
++                    searchedWord = null,
++                    results = emptyList(),
++                    totalSources = 0,
++                    finishedSources = 0,
++                    failedSources = 0,
++                    waitingForConfig = false,
++                    configError = null,
++                )
++            }
++        } else {
++            _state.update { it.copy(input = value) }
++        }
+         suggestJob?.cancel()
+         if (value.isBlank()) {
+             _state.update { it.copy(suggestions = emptyList()) }
+@@ -83,25 +101,69 @@ class SearchViewModel : ViewModel() {
+         _state.update { it.copy(history = emptyList()) }
+     }
+ 
+-    /** 跨数据源搜索：每个源独立请求，单源失败或超时不影响其他源，结果随到随显示。 */
+-    fun search(word: String) {
++    /** 跨数据源搜索：配置未就绪时先复用同一配置加载；每个源独立请求，单源失败或超时不影响其他源。 */
++    fun search(activity: Activity, word: String) {
+         val keyword = word.trim()
+         if (keyword.isEmpty()) return
+         SearchRepository.addHistory(keyword)
+-        val sources = SearchRepository.sourceKeys()
+         searchJob?.cancel()
++        val readySources = if (AppSession.isConfigReady()) SearchRepository.sourceKeys() else emptyList()
++        val needsConfig = !AppSession.isConfigReady()
+         _state.update {
+             it.copy(
+                 searchedWord = keyword,
+                 results = emptyList(),
+-                totalSources = sources.size,
++                totalSources = readySources.size,
+                 finishedSources = 0,
+                 failedSources = 0,
++                waitingForConfig = needsConfig,
++                configError = null,
+                 history = SearchRepository.history(),
+             )
+         }
+-        if (sources.isEmpty()) return
++        if (!needsConfig && readySources.isEmpty()) return
+         searchJob = viewModelScope.launch {
++            val sources = if (needsConfig) {
++                when (val config = AppSession.ensureConfig(activity)) {
++                    LegacySources.ConfigResult.Ready -> {
++                        val loaded = SearchRepository.sourceKeys()
++                        _state.update { s ->
++                            if (s.searchedWord != keyword) s
++                            else s.copy(
++                                waitingForConfig = false,
++                                notConfigured = false,
++                                configError = null,
++                                totalSources = loaded.size,
++                            )
++                        }
++                        loaded
++                    }
++                    LegacySources.ConfigResult.NotConfigured -> {
++                        _state.update { s ->
++                            if (s.searchedWord != keyword) s
++                            else s.copy(
++                                waitingForConfig = false,
++                                notConfigured = true,
++                                configError = "尚未配置数据源，请先在「我的 → 设置」中填写",
++                            )
++                        }
++                        return@launch
++                    }
++                    is LegacySources.ConfigResult.Failed -> {
++                        _state.update { s ->
++                            if (s.searchedWord != keyword) s
++                            else s.copy(
++                                waitingForConfig = false,
++                                configError = config.message.ifBlank { "数据源配置加载失败" },
++                            )
++                        }
++                        return@launch
++                    }
++                }
++            } else {
++                readySources
++            }
++            if (sources.isEmpty() || _state.value.searchedWord != keyword) return@launch
+             val permits = Semaphore(MAX_PARALLEL_SOURCES)
+             val collected = mutableListOf<Movie.Video>()
+             sources.forEach { key ->
+@@ -128,16 +190,26 @@ class SearchViewModel : ViewModel() {
+     }
+ 
+     /** 从其他页面带入的关键词：填入输入框并直接搜索。 */
+-    fun searchExternal(word: String) {
++    fun searchExternal(activity: Activity, word: String) {
+         suggestJob?.cancel()
+         _state.update { it.copy(input = word, suggestions = emptyList()) }
+-        search(word)
++        search(activity, word)
+     }
+ 
+     /** 回到输入状态（清空结果）。 */
+     fun resetResults() {
+         searchJob?.cancel()
+-        _state.update { it.copy(searchedWord = null, results = emptyList(), totalSources = 0, finishedSources = 0, failedSources = 0) }
++        _state.update {
++            it.copy(
++                searchedWord = null,
++                results = emptyList(),
++                totalSources = 0,
++                finishedSources = 0,
++                failedSources = 0,
++                waitingForConfig = false,
++                configError = null,
++            )
++        }
+     }
+ 
+     companion object {
+diff --git a/app/src/main/java/com/github/tvbox/osc/server/RemoteServer.java b/app/src/main/java/com/github/tvbox/osc/server/RemoteServer.java
+index ee886ddb..dddb987c 100644
+--- a/app/src/main/java/com/github/tvbox/osc/server/RemoteServer.java
++++ b/app/src/main/java/com/github/tvbox/osc/server/RemoteServer.java
+@@ -263,54 +263,106 @@ public class RemoteServer extends NanoHTTPD {
+                         catch (Throwable ignored) { transferProgress = 0; }
+                         return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/transfer/upload")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            cleanupTempFiles(files);
++                            transferProgress = 0;
++                            transferProgressName = "";
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String name = safeTransferName(params.get("name"));
++                        int saved = 0;
+                         for (String k : files.keySet()) {
+                             if ("file".equals(k) || k.startsWith("files-")) {
+                                 String tmpFile = files.get(k);
+                                 File tmp = new File(tmpFile);
+-                                if (!name.isEmpty() && tmp.exists()) {
+-                                    synchronized (RemoteServer.class) {
+-                                        File target = uniqueTransferFile(name);
+-                                        target.createNewFile();
+-                                        FileUtils.copyFile(tmp, target);
++                                try {
++                                    if (!name.isEmpty() && tmp.exists()) {
++                                        synchronized (RemoteServer.class) {
++                                            File dir = getTransferDirectory();
++                                            if (!dir.exists() && !dir.mkdirs()) {
++                                                throw new IOException("无法创建传输目录");
++                                            }
++                                            File target = uniqueTransferFile(name);
++                                            boolean ok = false;
++                                            try {
++                                                if (!target.createNewFile()) {
++                                                    throw new IOException("无法创建目标文件");
++                                                }
++                                                FileUtils.copyFile(tmp, target);
++                                                ok = true;
++                                            } finally {
++                                                if (!ok && target.exists()) target.delete();
++                                            }
++                                        }
++                                        saved++;
++                                        transferProgress = 100;
+                                     }
+-                                    transferProgress = 100;
++                                } finally {
++                                    if (tmp.exists()) tmp.delete();
+                                 }
+-                                if (tmp.exists()) tmp.delete();
+                             }
+                         }
++                        if (saved == 0) {
++                            transferProgress = 0;
++                            transferProgressName = "";
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "未收到有效文件或文件名为空");
++                        }
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/transfer/delete")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String name = safeTransferName(params.get("name"));
+                         if (!name.isEmpty()) {
+                             File target = new File(getTransferDirectory(), name);
+-                            if (target.exists() && target.isFile()) target.delete();
++                            if (target.exists() && target.isFile() && !target.delete()) {
++                                throw new IOException("删除文件失败");
++                            }
+                         }
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/upload")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            cleanupTempFiles(files);
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String path = params.get("path");
++                        int saved = 0;
+                         for (String k : files.keySet()) {
+                             if (k.startsWith("files-")) {
+                                 String fn = params.get(k);
+                                 String tmpFile = files.get(k);
+                                 File tmp = new File(tmpFile);
+-                                String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+-                                File file = new File(root + "/" + path + "/" + fn);
+-                                if (file.exists())
+-                                    file.delete();
+-                                if (tmp.exists()) {
+-                                    if (fn.toLowerCase().endsWith(".zip")) {
+-                                        unzip(tmp, root + "/" + path);
+-                                    } else {
+-                                        FileUtils.copyFile(tmp, file);
++                                try {
++                                    String root = Environment.getExternalStorageDirectory().getAbsolutePath();
++                                    File file = new File(root + "/" + path + "/" + fn);
++                                    if (file.exists())
++                                        file.delete();
++                                    if (tmp.exists()) {
++                                        File parent = file.getParentFile();
++                                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
++                                            throw new IOException("无法创建目标目录");
++                                        }
++                                        if (fn.toLowerCase().endsWith(".zip")) {
++                                            unzip(tmp, root + "/" + path);
++                                        } else {
++                                            FileUtils.copyFile(tmp, file);
++                                        }
++                                        saved++;
+                                     }
++                                } finally {
++                                    if (tmp.exists())
++                                        tmp.delete();
+                                 }
+-                                if (tmp.exists())
+-                                    tmp.delete();
+                             }
+                         }
++                        if (saved == 0) {
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "未收到有效文件");
++                        }
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/newFolder")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String path = params.get("path");
+                         String name = params.get("name");
+                         String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+@@ -323,6 +375,9 @@ public class RemoteServer extends NanoHTTPD {
+                         }
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/delFolder")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String path = params.get("path");
+                         String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+                         File file = new File(root + "/" + path);
+@@ -331,6 +386,9 @@ public class RemoteServer extends NanoHTTPD {
+                         }
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     } else if (fileName.equals("/delFile")) {
++                        if (!Environment.isExternalStorageManager()) {
++                            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                        }
+                         String path = params.get("path");
+                         String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+                         File file = new File(root + "/" + path);
+@@ -340,7 +398,17 @@ public class RemoteServer extends NanoHTTPD {
+                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                     }
+                 } catch (Throwable th) {
+-                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
++                    cleanupTempFiles(files);
++                    if ("/transfer/upload".equals(fileName)) {
++                        transferProgress = 0;
++                        transferProgressName = "";
++                    }
++                    if (!Environment.isExternalStorageManager() || th instanceof SecurityException) {
++                        return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain; charset=utf-8", "未授予所有文件访问权限，请在电视端授权后重试");
++                    }
++                    String msg = th.getMessage();
++                    if (msg == null || msg.trim().isEmpty()) msg = "文件操作失败";
++                    return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain; charset=utf-8", msg);
+                 }
+             }
+         }
+@@ -348,6 +416,15 @@ public class RemoteServer extends NanoHTTPD {
+         return getRequestList.get(0).doResponse(session, "", null, null);
+     }
+ 
++    private static void cleanupTempFiles(Map<String, String> files) {
++        if (files == null) return;
++        for (String path : files.values()) {
++            if (path == null || path.isEmpty()) continue;
++            File tmp = new File(path);
++            if (tmp.exists()) tmp.delete();
++        }
++    }
++
+     public static File getTransferDirectory() {
+         File dir = new File(Environment.getExternalStorageDirectory(), "TVBox/Transfer");
+         if (!dir.exists()) dir.mkdirs();
+diff --git a/app/src/main/java/com/github/tvbox/osc/util/FileUtils.java b/app/src/main/java/com/github/tvbox/osc/util/FileUtils.java
+index 4a99cd20..31b567b1 100644
+--- a/app/src/main/java/com/github/tvbox/osc/util/FileUtils.java
++++ b/app/src/main/java/com/github/tvbox/osc/util/FileUtils.java
+@@ -74,8 +74,12 @@ public class FileUtils {
+                 os.write(buffer, 0, length);
+             }
+         } finally {
+-            is.close();
+-            os.close();
++            if (is != null) {
++                is.close();
++            }
++            if (os != null) {
++                os.close();
++            }
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java b/app/src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java
+index ec7f85bb..ac2b7203 100644
+--- a/app/src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java
++++ b/app/src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java
+@@ -985,6 +985,9 @@ public class SourceViewModel extends ViewModel {
+                     .execute(new AbsCallback<String>() {
+                         @Override
+                         public String convertResponse(okhttp3.Response response) throws Throwable {
++                            if (!response.isSuccessful()) {
++                                throw new IllegalStateException("HTTP " + response.code());
++                            }
+                             if (response.body() != null) {
+                                 return response.body().string();
+                             } else {
+@@ -1035,6 +1038,9 @@ public class SourceViewModel extends ViewModel {
+             request.execute(new AbsCallback<String>() {
+                     @Override
+                     public String convertResponse(okhttp3.Response response) throws Throwable {
++                        if (!response.isSuccessful()) {
++                            throw new IllegalStateException("HTTP " + response.code());
++                        }
+                         if (response.body() != null) {
+                             return response.body().string();
+                         } else {
+@@ -1887,6 +1893,7 @@ public class SourceViewModel extends ViewModel {
+             absXml(data, sourceKey, searchToken);
+             if (searchResult == result) {
+                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
++                result.postValue(data);
+             } else if (quickSearchResult == result) {
+                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
+             } else if (result != null) {
+@@ -1943,6 +1950,7 @@ public class SourceViewModel extends ViewModel {
+             absXml(data, sourceKey, searchToken);
+             if (searchResult == result) {
+                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
++                result.postValue(data);
+             } else if (quickSearchResult == result) {
+                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
+             } else if (result != null) {
+@@ -2010,6 +2018,7 @@ public class SourceViewModel extends ViewModel {
+         data.searchToken = searchToken;
+         if (searchResult == result) {
+             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
++            result.postValue(null);
+         } else if (quickSearchResult == result) {
+             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
+         } else if (result != null) {
+diff --git a/app/src/main/res/raw/script.js b/app/src/main/res/raw/script.js
+index 642bec8b..6a6521a6 100644
+--- a/app/src/main/res/raw/script.js
++++ b/app/src/main/res/raw/script.js
+@@ -178,6 +178,9 @@ function doUpload(yes) {
+             data: formData,
+             processData: false,
+             contentType: false,
++            error: function (xhr) {
++                alert((xhr && xhr.responseText) ? xhr.responseText : '上传失败');
++            },
+             complete: function () {
+                 $('#loadingToast').hide();
+                 listFile(current_root);
+diff --git a/app/src/main/res/raw/transfer.html b/app/src/main/res/raw/transfer.html
+index e4f9bddd..97ef39ad 100644
+--- a/app/src/main/res/raw/transfer.html
++++ b/app/src/main/res/raw/transfer.html
+@@ -1,5 +1,12 @@
+ <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TVBox 文件传输</title><style>
+-*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#263238;font:16px sans-serif}.wrap{max-width:720px;margin:auto;padding:24px 16px}.panel{background:#fff;border-radius:12px;padding:22px;box-shadow:0 2px 12px #00000012}h1{font-size:24px;margin:0 0 8px}.hint{color:#78909c;margin-bottom:20px}.pick{display:block;text-align:center;padding:14px;border-radius:8px;background:#1976d2;color:#fff;cursor:pointer}.pick input{display:none}.progress{height:8px;background:#e3e8ed;border-radius:8px;margin:18px 0 8px;overflow:hidden}.bar{height:100%;width:0;background:#43a047;transition:width .15s}.status{color:#607d8b;font-size:14px}.item{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #eceff1;padding:13px 0}.item:first-child{border-top:0}.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:12px}.del{border:0;background:#ffebee;color:#c62828;border-radius:6px;padding:7px 10px}.empty{color:#90a4ae;text-align:center;padding:22px 0}</style></head><body><main class="wrap"><section class="panel"><h1>TVBox 文件传输</h1><div class="hint">选择文件上传到电视的 TVBox/Transfer 目录</div><label class="pick">选择文件<input id="pick" type="file" multiple></label><div class="progress"><div id="bar" class="bar"></div></div><div id="status" class="status">等待上传</div><h3>已上传文件</h3><div id="list"></div></section></main><script>
+-var pick=document.getElementById('pick'),bar=document.getElementById('bar'),status=document.getElementById('status'),list=document.getElementById('list');
++*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#263238;font:16px sans-serif}.wrap{max-width:720px;margin:auto;padding:24px 16px}.panel{background:#fff;border-radius:12px;padding:22px;box-shadow:0 2px 12px #00000012}h1{font-size:24px;margin:0 0 8px}.hint{color:#78909c;margin-bottom:20px}.pick{display:block;text-align:center;padding:14px;border-radius:8px;background:#1976d2;color:#fff;cursor:pointer}.pick input{display:none}.progress{height:8px;background:#e3e8ed;border-radius:8px;margin:18px 0 8px;overflow:hidden}.bar{height:100%;width:0;background:#43a047;transition:width .15s}.status{color:#607d8b;font-size:14px;min-height:20px}.status.err{color:#c62828}.status.ok{color:#2e7d32}.item{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #eceff1;padding:13px 0}.item:first-child{border-top:0}.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:12px}.del{border:0;background:#ffebee;color:#c62828;border-radius:6px;padding:7px 10px}.empty{color:#90a4ae;text-align:center;padding:22px 0}</style></head><body><main class="wrap"><section class="panel"><h1>TVBox 文件传输</h1><div class="hint">选择文件上传到电视的 TVBox/Transfer 目录</div><label class="pick">选择文件<input id="pick" type="file" multiple></label><div class="progress"><div id="bar" class="bar"></div></div><div id="status" class="status">等待上传</div><h3>已上传文件</h3><div id="list"></div></section></main><script>
++(function(){
++var pick=document.getElementById('pick'),bar=document.getElementById('bar'),statusEl=document.getElementById('status'),list=document.getElementById('list');
++function setStatus(text,kind){statusEl.textContent=text;statusEl.className='status'+(kind?' '+kind:'')}
+ function size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'}
+-function report(n,p){fetch('transfer/progress',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(n)+'&progress='+p})}function load(){fetch('transfer/files').then(function(r){return r.json()}).then(function(a){list.innerHTML='';if(!a.length){list.innerHTML='<div class="empty">暂无文件</div>';return}a.forEach(function(f){var d=document.createElement('div');d.className='item';d.innerHTML='<span class="name">'+f.name+'<small> ('+size(f.size)+')</small></span><button class="del">删除</button>';d.querySelector('button').onclick=function(){if(confirm('删除 '+f.name+'？'))fetch('transfer/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(f.name)}).then(load)};list.appendChild(d)})})}pick.onchange=function(){var fs=pick.files,i=0;bar.style.width='0';status.textContent='准备上传';report('',0);function next(){if(i>=fs.length){bar.style.width='0';status.textContent='等待上传';report('',0);pick.value='';load();return}var f=fs[i++],x=new XMLHttpRequest(),fd=new FormData();bar.style.width='0';status.textContent='准备上传 '+f.name;fd.append('file',f);fd.append('name',f.name);x.open('POST','transfer/upload');x.upload.onprogress=function(e){if(e.lengthComputable){var p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';status.textContent='正在上传 '+f.name+' ('+p+'%)';report(f.name,p >= 100 ? 99 : p)}};x.onload=next;x.onerror=function(){status.textContent='上传失败：'+f.name;next()};x.send(fd)}next()};load();</script></body></html>
++function report(n,p){fetch('transfer/progress',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(n)+'&progress='+p}).catch(function(){})}
++function load(){fetch('transfer/files').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(a){list.innerHTML='';if(!a.length){list.innerHTML='<div class="empty">暂无文件</div>';return}a.forEach(function(f){var d=document.createElement('div');d.className='item';var span=document.createElement('span');span.className='name';span.textContent=f.name+' ';var sm=document.createElement('small');sm.textContent='('+size(f.size)+')';span.appendChild(sm);var btn=document.createElement('button');btn.className='del';btn.textContent='删除';btn.onclick=function(){if(confirm('删除 '+f.name+'？'))fetch('transfer/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(f.name)}).then(function(r){if(!r.ok)return r.text().then(function(t){setStatus('删除失败：'+(t||('HTTP '+r.status)).trim(),'err')});load()}).catch(function(){setStatus('删除失败：网络错误','err')})};d.appendChild(span);d.appendChild(btn);list.appendChild(d)})}).catch(function(){})}
++pick.onchange=function(){var fs=Array.prototype.slice.call(pick.files||[]);if(!fs.length)return;var i=0,okCount=0,lastOk='',failed=[];pick.disabled=true;bar.style.width='0';setStatus('准备上传','');report('',0);function finish(){pick.disabled=false;pick.value='';report('',0);if(failed.length&&okCount){bar.style.width='0';setStatus('上传完成 '+okCount+' 个，失败 '+failed.length+' 个：'+failed.join('；'),'err')}else if(failed.length){bar.style.width='0';setStatus('上传失败：'+failed.join('；'),'err')}else{bar.style.width='100%';setStatus(okCount===1?('上传完成：'+lastOk):('上传完成（共 '+okCount+' 个文件）'),'ok')}load()}function next(){if(i>=fs.length){finish();return}var f=fs[i++],x=new XMLHttpRequest(),fd=new FormData();bar.style.width='0';setStatus('准备上传 '+f.name,'');fd.append('file',f);fd.append('name',f.name);x.open('POST','transfer/upload');x.upload.onprogress=function(e){if(e.lengthComputable&&e.total>0){var p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';setStatus('正在上传 '+f.name+' ('+p+'%)','');report(f.name,p>=100?99:p)}};x.onload=function(){if(x.status>=200&&x.status<300){okCount++;lastOk=f.name;bar.style.width='100%';setStatus('已上传 '+f.name,'ok');next()}else{var msg=(x.responseText||('HTTP '+x.status)).trim();failed.push(f.name+'（'+msg+'）');bar.style.width='0';setStatus('上传失败：'+f.name+' - '+msg,'err');report('',0);next()}};x.onerror=function(){failed.push(f.name+'（网络错误）');bar.style.width='0';setStatus('上传失败：'+f.name+'（网络错误）','err');report('',0);next()};x.onabort=function(){failed.push(f.name+'（上传已取消）');bar.style.width='0';setStatus('上传失败：'+f.name+'（上传已取消）','err');report('',0);next()};x.send(fd)}next()};
++load();
++})();
++</script></body></html>
