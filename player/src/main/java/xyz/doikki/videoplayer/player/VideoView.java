@@ -594,7 +594,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public long getTcpSpeed() {
-        return mMediaPlayer != null ? mMediaPlayer.getTcpSpeed() : 0;
+        return mMediaPlayer != null ? mMediaPlayer.getTcpSpeed() : -1;
     }
 
     /**

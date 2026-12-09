@@ -5,6 +5,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.Html;
 import android.text.TextUtils;
+
+import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlayerType;
+import com.orhanobut.hawk.Hawk;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -351,7 +355,7 @@ public class DetailActivity extends BaseActivity {
                         if (vodInfoRecord != null) {
                             vodInfo.playIndex = Math.max(vodInfoRecord.playIndex, 0);
                             vodInfo.playFlag = vodInfoRecord.playFlag;
-                            vodInfo.playerCfg = vodInfoRecord.playerCfg;
+                            vodInfo.playerCfg = TextUtils.isEmpty(vodInfoRecord.playerCfg) ? "{}" : vodInfoRecord.playerCfg;
                             vodInfo.reverseSort = vodInfoRecord.reverseSort;
                         } else {
                             vodInfo.playIndex = 0;
@@ -568,6 +572,9 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void insertVod(String sourceKey, VodInfo vodInfo) {
+        if (TextUtils.isEmpty(vodInfo.playerCfg)) {
+            vodInfo.playerCfg = PlayerType.initialVodConfig(Hawk.get(HawkConfig.PLAY_TYPE, PlayerType.MEDIA3));
+        }
         try {
             vodInfo.playNote = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).name;
         } catch (Throwable th) {

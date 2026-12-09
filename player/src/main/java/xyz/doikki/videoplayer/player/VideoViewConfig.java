@@ -42,7 +42,7 @@ public class VideoViewConfig {
         mScreenScaleType = builder.mScreenScaleType;
         if (builder.mPlayerFactory == null) {
             //默认为AndroidMediaPlayer
-            mPlayerFactory = AndroidMediaPlayerFactory.create();
+            mPlayerFactory = xyz.doikki.videoplayer.exo.ExoMediaPlayerFactory.create();
         } else {
             mPlayerFactory = builder.mPlayerFactory;
         }

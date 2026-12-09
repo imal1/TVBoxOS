@@ -1,153 +1,85 @@
 package com.github.tvbox.osc.bean;
 
-import androidx.annotation.NonNull;
-import androidx.exifinterface.media.ExifInterface;
-
-import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.PlayerType;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.HashMap;
-import java.util.Objects;
-
 import xyz.doikki.videoplayer.player.VideoView;
 
 public class LivePlayerManager {
-    JSONObject defaultPlayerConfig = new JSONObject();
-    JSONObject currentPlayerConfig;
+    private int defaultPlayer, defaultRender, defaultScale;
+    private JSONObject current;
 
     public void init(VideoView videoView) {
-        try {
-            defaultPlayerConfig.put("pl", Hawk.get(HawkConfig.PLAY_TYPE, 0));
-            defaultPlayerConfig.put("ijk", Hawk.get(HawkConfig.IJK_CODEC, "软解码"));
-            defaultPlayerConfig.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 0));
-            defaultPlayerConfig.put("sc", Hawk.get(HawkConfig.PLAY_SCALE, 0));
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
+        defaultPlayer = Hawk.get(HawkConfig.PLAY_TYPE, PlayerType.MEDIA3);
+        defaultRender = Hawk.get(HawkConfig.PLAY_RENDER, 0);
+        defaultScale = Hawk.get(HawkConfig.PLAY_SCALE, 0);
         getDefaultLiveChannelPlayer(videoView);
     }
 
-    public void getDefaultLiveChannelPlayer(VideoView videoView) {
-        PlayerHelper.updateCfg(videoView, defaultPlayerConfig);
+    private JSONObject config(int type, int render, int scale) {
+        JSONObject config = new JSONObject();
         try {
-            currentPlayerConfig = new JSONObject(defaultPlayerConfig.toString());
+            config.put("pl", type == PlayerType.SYSTEM ? PlayerType.SYSTEM : PlayerType.MEDIA3);
+            config.put("pr", render);
+            config.put("sc", scale);
         } catch (JSONException e) {
-            e.printStackTrace();
+            throw new IllegalStateException(e);
         }
+        return config;
+    }
+
+    private void apply(VideoView videoView, JSONObject selected) {
+        if (current != null && current.optInt("pl") == selected.optInt("pl")
+                && current.optInt("pr") == selected.optInt("pr")) {
+            videoView.setScreenScaleType(selected.optInt("sc"));
+        } else {
+            PlayerHelper.updateCfg(videoView, selected);
+        }
+        current = selected;
+    }
+
+    public void getDefaultLiveChannelPlayer(VideoView videoView) {
+        apply(videoView, config(defaultPlayer, defaultRender, defaultScale));
     }
 
     public void getLiveChannelPlayer(VideoView videoView, String channelName) {
-        JSONObject playerConfig = Hawk.get(channelName, null);
-        if (playerConfig == null) {
-            if (!currentPlayerConfig.toString().equals(defaultPlayerConfig.toString()))
-                getDefaultLiveChannelPlayer(videoView);
+        JSONObject saved = Hawk.get(channelName, null);
+        if (saved == null) {
+            getDefaultLiveChannelPlayer(videoView);
             return;
         }
-        if (playerConfig.toString().equals(currentPlayerConfig.toString()))
-            return;
-
-        try {
-            if (playerConfig.getInt("pl") == currentPlayerConfig.getInt("pl")
-                    && playerConfig.getInt("pr") == currentPlayerConfig.getInt("pr")
-                    && playerConfig.getString("ijk").equals(currentPlayerConfig.getString("ijk"))) {
-                videoView.setScreenScaleType(playerConfig.getInt("sc"));
-            } else {
-                PlayerHelper.updateCfg(videoView, playerConfig);
-            }
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
-
-        currentPlayerConfig = playerConfig;
+        apply(videoView, config(saved.optInt("pl", PlayerType.MEDIA3),
+                saved.optInt("pr", defaultRender), saved.optInt("sc", defaultScale)));
     }
 
     public int getLivePlayerType() {
-        int playerTypeIndex = 0;
-        try {
-            int playerType = currentPlayerConfig.getInt("pl");
-            String ijkCodec = currentPlayerConfig.getString("ijk");
-            switch (playerType) {
-                case 0:
-                    playerTypeIndex = 0;
-                    break;
-                case 1:
-                    if (ijkCodec.equals("硬解码"))
-                        playerTypeIndex = 1;
-                    else
-                        playerTypeIndex = 2;
-                    break;
-                case 2:
-                    playerTypeIndex = 3;
-                    break;
-            }
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
-        return playerTypeIndex;
+        return current.optInt("pl");
     }
 
     public int getLivePlayerScale() {
-        try {
-            return currentPlayerConfig.getInt("sc");
-        } catch (JSONException e) {
-            e.printStackTrace();
+        return current.optInt("sc");
+    }
+
+    private void save(String channelName) {
+        if (current.toString().equals(config(defaultPlayer, defaultRender, defaultScale).toString())) {
+            Hawk.delete(channelName);
+        } else {
+            Hawk.put(channelName, current);
         }
-        return 0;
     }
 
     public void changeLivePlayerType(VideoView videoView, int playerType, String channelName) {
-        JSONObject playerConfig = currentPlayerConfig;
-        try {
-            switch (playerType) {
-                case 0:
-                    playerConfig.put("pl", 0);
-                    playerConfig.put("ijk", "软解码");
-                    break;
-                case 1:
-                    playerConfig.put("pl", 1);
-                    playerConfig.put("ijk", "硬解码");
-                    break;
-                case 2:
-                    playerConfig.put("pl", 1);
-                    playerConfig.put("ijk", "软解码");
-                    break;
-                case 3:
-                    playerConfig.put("pl", 2);
-                    playerConfig.put("ijk", "软解码");
-                    break;
-            }
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
-        PlayerHelper.updateCfg(videoView, playerConfig);
-
-        if (playerConfig.toString().equals(defaultPlayerConfig.toString()))
-            Hawk.delete(channelName);
-        else
-            Hawk.put(channelName, playerConfig);
-
-        currentPlayerConfig = playerConfig;
+        apply(videoView, config(playerType, current.optInt("pr"), getLivePlayerScale()));
+        save(channelName);
     }
 
-    public void changeLivePlayerScale(@NonNull VideoView videoView, int playerScale, String channelName){
-        videoView.setScreenScaleType(playerScale);
-
-        JSONObject playerConfig = currentPlayerConfig;
-        try {
-            playerConfig.put("sc", playerScale);
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
-        if (playerConfig.toString().equals(defaultPlayerConfig.toString()))
-            Hawk.delete(channelName);
-        else
-            Hawk.put(channelName, playerConfig);
-
-        currentPlayerConfig = playerConfig;
+    public void changeLivePlayerScale(VideoView videoView, int scale, String channelName) {
+        apply(videoView, config(getLivePlayerType(), current.optInt("pr"), scale));
+        save(channelName);
     }
 }

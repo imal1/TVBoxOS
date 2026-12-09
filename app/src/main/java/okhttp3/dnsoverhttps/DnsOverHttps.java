@@ -38,9 +38,6 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okhttp3.internal.Util;
-import okhttp3.internal.platform.Platform;
-import okhttp3.internal.publicsuffix.PublicSuffixDatabase;
 import okio.ByteString;
 
 /**
@@ -257,7 +254,7 @@ public class DnsOverHttps implements Dns {
         unknownHostException.initCause(failure);
 
         for (int i = 1; i < failures.size(); i++) {
-            Util.addSuppressedIfPossible(unknownHostException, failures.get(i));
+            unknownHostException.addSuppressed(failures.get(i));
         }
 
         throw unknownHostException;
@@ -285,7 +282,7 @@ public class DnsOverHttps implements Dns {
 
     private List<InetAddress> readResponse(String hostname, Response response) throws Exception {
         if (response.cacheResponse() == null && response.protocol() != Protocol.HTTP_2) {
-            Platform.get().log(Platform.WARN, "Incorrect protocol: " + response.protocol(), null);
+            android.util.Log.w("DnsOverHttps", "Incorrect protocol: " + response.protocol());
         }
 
         try {
@@ -329,7 +326,7 @@ public class DnsOverHttps implements Dns {
     }
 
     static boolean isPrivateHost(String host) {
-        return PublicSuffixDatabase.get().getEffectiveTldPlusOne(host) == null;
+        return new HttpUrl.Builder().scheme("https").host(host).build().topPrivateDomain() == null;
     }
 
     public static final class Builder {
