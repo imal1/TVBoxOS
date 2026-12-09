@@ -1,6 +1,6 @@
 package com.github.tvbox.osc.base;
 
-import androidx.multidex.MultiDexApplication;
+import android.app.Application;
 
 import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
@@ -21,7 +21,7 @@ import me.jessyan.autosize.unit.Subunits;
  * @date :2020/12/17
  * @description:
  */
-public class App extends MultiDexApplication {
+public class App extends Application {
     private static App instance;
 
     @Override

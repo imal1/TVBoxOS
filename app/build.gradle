@@ -8,11 +8,10 @@ android {
 
     defaultConfig {
         applicationId 'com.github.tvbox.osc'
-        minSdk = 16
-        targetSdk = 26
+        minSdk = 33
+        targetSdk = 36
         versionCode = 1
         versionName = '1.0.0'
-        multiDexEnabled = true
         //设置room的Schema的位置
         javaCompileOptions {
             annotationProcessorOptions {
@@ -47,8 +46,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     lint {
@@ -70,7 +69,6 @@ dependencies {
 
     annotationProcessor 'androidx.room:room-compiler:2.5.2'
     implementation 'androidx.room:room-runtime:2.5.2'
-    implementation 'androidx.multidex:multidex:2.0.1'
     implementation 'com.squareup.okhttp3:okhttp:3.12.1'
     implementation 'com.squareup.okio:okio:2.6.0'
     implementation 'com.github.CymChad:BaseRecyclerViewAdapterHelper:2.9.45-androidx'
@@ -92,5 +90,5 @@ dependencies {
     // implementation 'com.tencent.bugly:crashreport_upgrade:latest.release'
     implementation 'com.owen:tv-recyclerview:3.0.0'
 
-    implementation 'com.github.getActivity:XXPermissions:13.6'
+    testImplementation 'junit:junit:4.13.2'
 }

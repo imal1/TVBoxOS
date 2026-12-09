@@ -93,10 +93,21 @@ function hideFileInfo() {
     $("#fileInfoDialog").hide();
 }
 
-function listFile(path) {
+let pendingFileRequests = 0;
+
+function fileRequest(options) {
+    pendingFileRequests++;
     $('#loadingToast').show();
-    $.get('/file/' + path, function (res) {
-        let info = JSON.parse(res);
+    return $.ajax(options).fail(function (response) {
+        warnToast(response.responseText || '文件请求失败，请重试');
+    }).always(function () {
+        pendingFileRequests--;
+        if (pendingFileRequests === 0) $('#loadingToast').hide();
+    });
+}
+
+function listFile(path) {
+    fileRequest({ url: '/file/' + path, dataType: 'json' }).done(function (info) {
         let parent = info.parent;
         let canDel = info.del === 1;
         current_root = path;
@@ -104,7 +115,7 @@ function listFile(path) {
         current_remote = info.remote;
         let array = info.files;
         if (path === '' && array.length == 0)
-            warnToast('读取本地文件失败，可能没有存储权限');
+            warnToast('共享目录为空，可上传文件');
         clear_list();
         if (parent !== '.')
             add_file(tpl_top(parent));
@@ -122,12 +133,11 @@ function listFile(path) {
                 add_file(tpl_file(node.name, node.time, node.path, canDel));
             }
         });
-        $('#loadingToast').hide();
-    })
+    });
 }
 
 function warnToast(msg) {
-    $('#warnToastContent').html(msg);
+    $('#warnToastContent').text(msg);
     $('#warnToast').show();
     setTimeout(() => {
         $('#warnToast').hide();
@@ -161,17 +171,14 @@ function doUpload(yes) {
         for (i = 0; i < files.length; i++) {
             formData.append("files-" + i, files[i]);
         }
-        $('#loadingToast').show();
-        $.ajax({
+        fileRequest({
             url: '/upload',
             type: 'post',
             data: formData,
             processData: false,
-            contentType: false,
-            complete: function () {
-                $('#loadingToast').hide();
-                listFile(current_root);
-            }
+            contentType: false
+        }).done(function () {
+            listFile(current_root);
         });
     }
 }
@@ -186,9 +193,7 @@ function doNewFolder(yes) {
         let name = $('#newFolderContent')[0].value.trim();
         if (name.length <= 0)
             return false;
-        $('#loadingToast').show();
-        $.post('/newFolder', { path: current_root, name: '' + name }, function (data) {
-            $('#loadingToast').hide();
+        fileRequest({ url: '/newFolder', type: 'post', data: { path: current_root, name: name } }).done(function () {
             listFile(current_root);
         });
     }
@@ -196,32 +201,14 @@ function doNewFolder(yes) {
 
 
 function delFolder() {
-    $('#delFolderContent').html('是否删除 ' + current_root);
+    $('#delFolderContent').text('是否删除 ' + current_root);
     $('#delFolder').show();
 }
 
 function doDelFolder(yes) {
     $('#delFolder').hide();
     if (yes == 1) {
-        $('#loadingToast').show();
-        $.post('/delFolder', { path: current_root }, function (data) {
-            $('#loadingToast').hide();
-            listFile(current_parent);
-        });
-    }
-}
-
-function delFolder() {
-    $('#delFolderContent').html('是否删除 ' + current_root);
-    $('#delFolder').show();
-}
-
-function doDelFolder(yes) {
-    $('#delFolder').hide();
-    if (yes == 1) {
-        $('#loadingToast').show();
-        $.post('/delFolder', { path: current_root }, function (data) {
-            $('#loadingToast').hide();
+        fileRequest({ url: '/delFolder', type: 'post', data: { path: current_root } }).done(function () {
             listFile(current_parent);
         });
     }
@@ -236,9 +223,7 @@ function delFile() {
 function doDelFile(yes) {
     $('#delFile').hide();
     if (yes == 1) {
-        $('#loadingToast').show();
-        $.post('/delFile', { path: current_file }, function (data) {
-            $('#loadingToast').hide();
+        fileRequest({ url: '/delFile', type: 'post', data: { path: current_file } }).done(function () {
             listFile(current_root);
         });
     }

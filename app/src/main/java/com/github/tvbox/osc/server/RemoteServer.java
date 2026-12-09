@@ -3,29 +3,31 @@ package com.github.tvbox.osc.server;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.net.wifi.WifiManager;
-import android.os.Environment;
 
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.event.ServerEvent;
-import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import org.greenrobot.eventbus.EventBus;
 
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.nio.file.Files;
+import java.nio.file.FileVisitResult;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -105,21 +107,19 @@ public class RemoteServer extends NanoHTTPD {
                 }
                 if (fileName.startsWith("/file/")) {
                     try {
-                        String f = fileName.substring(6);
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        String file = root + "/" + f;
-                        File localFile = new File(file);
-                        if (localFile.exists()) {
-                            if (localFile.isFile()) {
-                                return NanoHTTPD.newChunkedResponse(NanoHTTPD.Response.Status.OK, "application/octet-stream", new FileInputStream(localFile));
-                            } else {
-                                return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, fileList(root, f));
-                            }
-                        } else {
-                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "File " + file + " not found!");
+                        SharedFiles share = sharedFiles();
+                        File file = share.directory(fileName.substring(6));
+                        if (file.isDirectory()) {
+                            return createPlainTextResponse(Response.Status.OK, fileList(share, file));
                         }
-                    } catch (Throwable th) {
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, th.getMessage());
+                        if (file.isFile()) {
+                            return newChunkedResponse(Response.Status.OK, "application/octet-stream", new FileInputStream(file));
+                        }
+                        return createPlainTextResponse(Response.Status.NOT_FOUND, "文件不存在");
+                    } catch (IllegalArgumentException e) {
+                        return createPlainTextResponse(Response.Status.BAD_REQUEST, e.getMessage());
+                    } catch (IOException e) {
+                        return createPlainTextResponse(Response.Status.INTERNAL_ERROR, "读取文件失败");
                     }
                 } else if (fileName.equals("/dns-query")) {
                     String name = session.getParms().get("name");
@@ -161,59 +161,49 @@ public class RemoteServer extends NanoHTTPD {
                 try {
                     Map<String, String> params = session.getParms();
                     if (fileName.equals("/upload")) {
-                        String path = params.get("path");
-                        for (String k : files.keySet()) {
-                            if (k.startsWith("files-")) {
-                                String fn = params.get(k);
-                                String tmpFile = files.get(k);
-                                File tmp = new File(tmpFile);
-                                String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                                File file = new File(root + "/" + path + "/" + fn);
-                                if (file.exists())
-                                    file.delete();
-                                if (tmp.exists()) {
-                                    if (fn.toLowerCase().endsWith(".zip")) {
-                                        unzip(tmp, root + "/" + path);
-                                    } else {
-                                        FileUtils.copyFile(tmp, file);
-                                    }
+                        File folder = sharedFiles().directory(params.get("path"));
+                        if (!folder.isDirectory()) throw new NoSuchFileException("上传目录不存在");
+                        boolean uploaded = false;
+                        for (Map.Entry<String, String> part : files.entrySet()) {
+                            if (!part.getKey().startsWith("files-")) continue;
+                            String name = params.get(part.getKey());
+                            File target = namedChild(folder, name);
+                            File temp = new File(part.getValue());
+                            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) {
+                                unzip(temp, folder);
+                            } else {
+                                try (InputStream in = new FileInputStream(temp)) {
+                                    writeFile(in, target);
                                 }
-                                if (tmp.exists())
-                                    tmp.delete();
                             }
+                            uploaded = true;
                         }
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                        if (!uploaded) return createPlainTextResponse(Response.Status.BAD_REQUEST, "请选择文件");
                     } else if (fileName.equals("/newFolder")) {
-                        String path = params.get("path");
-                        String name = params.get("name");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path + "/" + name);
-                        if (!file.exists()) {
-                            file.mkdirs();
-                            File flag = new File(root + "/" + path + "/" + name + "/.tvbox_folder");
-                            if (!flag.exists())
-                                flag.createNewFile();
+                        File parent = sharedFiles().directory(params.get("path"));
+                        File folder = namedChild(parent, params.get("name"));
+                        if (!folder.isDirectory()) {
+                            Files.createDirectory(folder.toPath());
+                            Files.createFile(new File(folder, ".tvbox_folder").toPath());
                         }
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFolder")) {
-                        String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
-                        if (file.exists()) {
-                            FileUtils.recursiveDelete(file);
-                        }
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                        File folder = sharedFiles().child(params.get("path"));
+                        if (!folder.isDirectory()) throw new NoSuchFileException("目录不存在");
+                        deleteFolder(folder.toPath());
                     } else if (fileName.equals("/delFile")) {
-                        String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
-                        if (file.exists()) {
-                            file.delete();
-                        }
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                        File file = sharedFiles().child(params.get("path"));
+                        if (!file.isFile()) throw new NoSuchFileException("文件不存在");
+                        Files.delete(file.toPath());
+                    } else {
+                        return getRequestList.get(0).doResponse(session, "", null, null);
                     }
-                } catch (Throwable th) {
-                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                    return createPlainTextResponse(Response.Status.OK, "OK");
+                } catch (IllegalArgumentException e) {
+                    return createPlainTextResponse(Response.Status.BAD_REQUEST, e.getMessage());
+                } catch (NoSuchFileException e) {
+                    return createPlainTextResponse(Response.Status.NOT_FOUND, "文件或目录不存在");
+                } catch (IOException e) {
+                    return createPlainTextResponse(Response.Status.INTERNAL_ERROR, "文件操作失败");
                 }
             }
         }
@@ -287,18 +277,14 @@ public class RemoteServer extends NanoHTTPD {
         return sdf.format(date);
     }
 
-    String fileList(String root, String path) {
-        File file = new File(root + "/" + path);
+    private String fileList(SharedFiles share, File file) throws IOException {
         File[] list = file.listFiles();
         JsonObject info = new JsonObject();
         info.addProperty("remote", getServerAddress().replace("http://", "clan://"));
         info.addProperty("del", 0);
-        if (path.isEmpty()) {
-            info.addProperty("parent", ".");
-        } else {
-            info.addProperty("parent", file.getParentFile().getAbsolutePath().replace(root + "/", "").replace(root, ""));
-        }
-        if (list == null || list.length == 0) {
+        info.addProperty("parent", share.relativePath(file).isEmpty() ? "." : share.relativePath(file.getParentFile()));
+        if (list == null) throw new IOException("读取目录失败");
+        if (list.length == 0) {
             info.add("files", new JsonArray());
             return info.toString();
         }
@@ -319,7 +305,7 @@ public class RemoteServer extends NanoHTTPD {
             }
             JsonObject fileObj = new JsonObject();
             fileObj.addProperty("name", f.getName());
-            fileObj.addProperty("path", f.getAbsolutePath().replace(root + "/", ""));
+            fileObj.addProperty("path", share.relativePath(f));
             fileObj.addProperty("time", fileTime(f.lastModified(), "yyyy/MM/dd aHH:mm:ss"));
             fileObj.addProperty("dir", f.isDirectory() ? 1 : 0);
             result.add(fileObj);
@@ -328,42 +314,65 @@ public class RemoteServer extends NanoHTTPD {
         return info.toString();
     }
 
-    void unzip(File zipFilePath, String destDirectory) throws Throwable {
-        File destDir = new File(destDirectory);
-        if (!destDir.exists()) {
-            destDir.mkdirs();
+    private SharedFiles sharedFiles() throws IOException {
+        File root = new File(mContext.getNoBackupFilesDir(), "shared");
+        Files.createDirectories(root.toPath());
+        return new SharedFiles(root);
+    }
+
+    private static File namedChild(File folder, String name) throws IOException {
+        if (name == null || !new File(name).getName().equals(name)) {
+            throw new IllegalArgumentException("需要指定文件名");
         }
-        ZipFile zip = new ZipFile(zipFilePath);
-        Enumeration<ZipEntry> iter = (Enumeration<ZipEntry>) zip.entries();
-        while (iter.hasMoreElements()) {
-            ZipEntry entry = iter.nextElement();
-            InputStream is = zip.getInputStream(entry);
-            String filePath = destDirectory + File.separator + entry.getName();
-            if (!entry.isDirectory()) {
-                extractFile(is, filePath);
-            } else {
-                File dir = new File(filePath);
-                if (!dir.exists())
-                    dir.mkdirs();
-                File flag = new File(dir + "/.tvbox_folder");
-                if (!flag.exists())
-                    flag.createNewFile();
+        return new SharedFiles(folder).child(name);
+    }
+
+    static void unzip(File archive, File folder) throws IOException {
+        SharedFiles destination = new SharedFiles(folder);
+        try (ZipFile zip = new ZipFile(archive)) {
+            Enumeration<? extends ZipEntry> validation = zip.entries();
+            while (validation.hasMoreElements()) {
+                destination.child(validation.nextElement().getName());
+            }
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                File target = destination.child(entry.getName());
+                if (entry.isDirectory()) {
+                    Files.createDirectories(target.toPath());
+                    new File(target, ".tvbox_folder").createNewFile();
+                } else {
+                    Files.createDirectories(target.getParentFile().toPath());
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        writeFile(in, target);
+                    }
+                }
             }
         }
     }
 
-    void extractFile(InputStream inputStream, String destFilePath) throws Throwable {
-        File dst = new File(destFilePath);
-        if (dst.exists())
-            dst.delete();
-        BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFilePath));
-        byte[] bytesIn = new byte[2048];
-        int len = inputStream.read(bytesIn);
-        while (len > 0) {
-            bos.write(bytesIn, 0, len);
-            len = inputStream.read(bytesIn);
+    private static void writeFile(InputStream in, File target) throws IOException {
+        Path pending = Files.createTempFile(target.getParentFile().toPath(), ".upload-", null);
+        try {
+            Files.copy(in, pending, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(pending, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(pending);
         }
-        bos.close();
     }
 
+    private static void deleteFolder(Path folder) throws IOException {
+        Files.walkFileTree(folder, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path dir, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
 }

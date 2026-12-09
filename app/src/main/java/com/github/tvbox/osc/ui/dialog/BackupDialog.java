@@ -1,9 +1,7 @@
 package com.github.tvbox.osc.ui.dialog;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Environment;
 import android.view.View;
 import android.widget.Toast;
 
@@ -15,9 +13,6 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.ui.adapter.BackupAdapter;
 import com.github.tvbox.osc.util.FileUtils;
-import com.hjq.permissions.OnPermissionCallback;
-import com.hjq.permissions.Permission;
-import com.hjq.permissions.XXPermissions;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 
 import org.jetbrains.annotations.NotNull;
@@ -56,44 +51,17 @@ public class BackupDialog extends BaseDialog {
                 adapter.setNewData(allBackup());
             }
         });
-        findViewById(R.id.storagePermission).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (XXPermissions.isGranted(getContext(), Permission.Group.STORAGE)) {
-                    Toast.makeText(getContext(), "已获得存储权限", Toast.LENGTH_SHORT).show();
-                } else {
-                    XXPermissions.with(getContext())
-                            .permission(Permission.Group.STORAGE)
-                            .request(new OnPermissionCallback() {
-                                @Override
-                                public void onGranted(List<String> permissions, boolean all) {
-                                    if (all) {
-                                        adapter.setNewData(allBackup());
-                                        Toast.makeText(getContext(), "已获得存储权限", Toast.LENGTH_SHORT).show();
-                                    }
-                                }
+    }
 
-                                @Override
-                                public void onDenied(List<String> permissions, boolean never) {
-                                    if (never) {
-                                        Toast.makeText(getContext(), "获取存储权限失败,请在系统设置中开启", Toast.LENGTH_SHORT).show();
-                                        XXPermissions.startPermissionActivity((Activity) getContext(), permissions);
-                                    } else {
-                                        Toast.makeText(getContext(), "获取存储权限失败", Toast.LENGTH_SHORT).show();
-                                    }
-                                }
-                            });
-                }
-            }
-        });
+    private File backupDirectory() {
+        return new File(getContext().getNoBackupFilesDir(), "tvbox_backup");
     }
 
     List<String> allBackup() {
         ArrayList<String> result = new ArrayList<>();
         try {
-            String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-            File file = new File(root + "/tvbox_backup/");
-            File[] list = file.listFiles();
+            File[] list = backupDirectory().listFiles();
+            if (list == null) return result;
             Arrays.sort(list, new Comparator<File>() {
                 @Override
                 public int compare(File o1, File o2) {
@@ -101,15 +69,11 @@ public class BackupDialog extends BaseDialog {
                     return o1.isFile() && o2.isDirectory() ? 1 : o2.getName().compareTo(o1.getName());
                 }
             });
-            if (file.exists()) {
-                for (File f : list) {
-                    if (result.size() > 10) {
-                        FileUtils.recursiveDelete(f);
-                        continue;
-                    }
-                    if (f.isDirectory()) {
-                        result.add(f.getName());
-                    }
+            for (File f : list) {
+                if (result.size() > 10) {
+                    FileUtils.recursiveDelete(f);
+                } else if (f.isDirectory()) {
+                    result.add(f.getName());
                 }
             }
         } catch (Throwable e) {
@@ -120,8 +84,7 @@ public class BackupDialog extends BaseDialog {
 
     void restore(String dir) {
         try {
-            String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-            File backup = new File(root + "/tvbox_backup/" + dir);
+            File backup = new File(backupDirectory(), dir);
             if (backup.exists()) {
                 File db = new File(backup, "sqlite");
                 if (AppDataManager.restore(db)) {
@@ -155,8 +118,7 @@ public class BackupDialog extends BaseDialog {
 
     void backup() {
         try {
-            String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-            File file = new File(root + "/tvbox_backup/");
+            File file = backupDirectory();
             if (!file.exists())
                 file.mkdirs();
             Date now = new Date();
