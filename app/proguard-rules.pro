@@ -123,8 +123,6 @@
     void *(**On*Event);
     void *(**On*Listener);
 }
-#xwalk
--keep class org.xwalk.core.** { *; }
 -keep class org.crosswalk.engine.** { *; }
 -keep class org.chromium.** { *; }
 -dontwarn android.view.**
@@ -163,6 +161,24 @@
 -keep class com.thoughtworks.xstream.converters.extended.RegexPatternConverter { *; }
 -keep class com.thoughtworks.xstream.converters.extended.CharsetConverter { *; }
 -keep class com.thoughtworks.xstream.** { *; }
+# XStream ships drivers and converters for libraries that are not on Android; the app only uses DomDriver
+-dontwarn com.bea.xml.stream.**
+-dontwarn com.ctc.wstx.stax.**
+-dontwarn java.awt.**
+-dontwarn java.beans.**
+-dontwarn javax.activation.**
+-dontwarn javax.swing.**
+-dontwarn javax.xml.bind.**
+-dontwarn javax.xml.stream.**
+-dontwarn net.sf.cglib.**
+-dontwarn nu.xom.**
+-dontwarn org.codehaus.jettison.**
+-dontwarn org.dom4j.**
+-dontwarn org.jdom.**
+-dontwarn org.jdom2.**
+-dontwarn org.joda.time.**
+-dontwarn org.kxml2.**
+-dontwarn org.xmlpull.mxp1.**
 #eventbus
 -keepclassmembers class * {
     @org.greenrobot.eventbus.Subscribe <methods>;
@@ -197,5 +213,3 @@
 -keep class com.github.tvbox.osc.ui.tv.widget.ViewObj{
     <methods>;
 }
-
--keep class com.github.catvod.crawler.*{*;}

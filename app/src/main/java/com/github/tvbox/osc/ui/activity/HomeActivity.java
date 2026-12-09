@@ -198,10 +198,9 @@ public class HomeActivity extends BaseActivity {
     }
 
     private boolean dataInitOk = false;
-    private boolean jarInitOk = false;
 
     private void initData() {
-        if (dataInitOk && jarInitOk) {
+        if (dataInitOk) {
             showLoading();
             sourceViewModel.getSort(ApiConfig.get().getHomeSourceBean().getKey());
             if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
@@ -212,42 +211,6 @@ public class HomeActivity extends BaseActivity {
             return;
         }
         showLoading();
-        if (dataInitOk && !jarInitOk) {
-            if (!ApiConfig.get().getSpider().isEmpty()) {
-                ApiConfig.get().loadJar(useCacheConfig, ApiConfig.get().getSpider(), new ApiConfig.LoadConfigCallback() {
-                    @Override
-                    public void success() {
-                        jarInitOk = true;
-                        mHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!useCacheConfig)
-                                    Toast.makeText(HomeActivity.this, "自定义jar加载成功", Toast.LENGTH_SHORT).show();
-                                initData();
-                            }
-                        }, 50);
-                    }
-
-                    @Override
-                    public void retry() {
-
-                    }
-
-                    @Override
-                    public void error(String msg) {
-                        jarInitOk = true;
-                        mHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                Toast.makeText(HomeActivity.this, "jar加载失败", Toast.LENGTH_SHORT).show();
-                                initData();
-                            }
-                        });
-                    }
-                });
-            }
-            return;
-        }
         ApiConfig.get().loadConfig(useCacheConfig, new ApiConfig.LoadConfigCallback() {
             TipDialog dialog = null;
 
@@ -264,9 +227,6 @@ public class HomeActivity extends BaseActivity {
             @Override
             public void success() {
                 dataInitOk = true;
-                if (ApiConfig.get().getSpider().isEmpty()) {
-                    jarInitOk = true;
-                }
                 mHandler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -282,7 +242,6 @@ public class HomeActivity extends BaseActivity {
                         @Override
                         public void run() {
                             dataInitOk = true;
-                            jarInitOk = true;
                             initData();
                         }
                     });
@@ -307,7 +266,6 @@ public class HomeActivity extends BaseActivity {
                                 @Override
                                 public void right() {
                                     dataInitOk = true;
-                                    jarInitOk = true;
                                     mHandler.post(new Runnable() {
                                         @Override
                                         public void run() {
@@ -320,7 +278,6 @@ public class HomeActivity extends BaseActivity {
                                 @Override
                                 public void cancel() {
                                     dataInitOk = true;
-                                    jarInitOk = true;
                                     mHandler.post(new Runnable() {
                                         @Override
                                         public void run() {

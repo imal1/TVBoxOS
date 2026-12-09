@@ -3,28 +3,22 @@ plugins {
 }
 
 android {
-    compileSdkVersion 30
+    namespace = 'com.github.tvbox.osc.player'
+    compileSdk = 37
 
     defaultConfig {
-        minSdkVersion 16
-        targetSdkVersion 26
-        versionCode 1
-        versionName "1.0"
+        minSdk = 16
     }
 
     buildTypes {
-        all {
+        configureEach {
             ndk {
-                abiFilters 'armeabi-v7a'
+                abiFilters.add('armeabi-v7a')
             }
         }
         release {
-            minifyEnabled false
+            minifyEnabled = false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }
-
-        releaseSimon.initWith(release)
-        releaseSimon {
         }
     }
     compileOptions {

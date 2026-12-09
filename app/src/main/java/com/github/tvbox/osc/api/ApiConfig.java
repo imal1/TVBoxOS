@@ -5,8 +5,6 @@ import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
 
-import com.github.catvod.crawler.JarLoader;
-import com.github.catvod.crawler.Spider;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.LiveChannelGroup;
 import com.github.tvbox.osc.bean.IJKCode;
@@ -54,11 +52,8 @@ public class ApiConfig {
     private List<ParseBean> parseBeanList;
     private List<String> vipParseFlags;
     private List<IJKCode> ijkCodes;
-    private String spider = null;
 
     private SourceBean emptyHome = new SourceBean();
-
-    private JarLoader jarLoader = new JarLoader();
 
 
     private ApiConfig() {
@@ -156,60 +151,6 @@ public class ApiConfig {
     }
 
 
-    public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
-        String[] urls = spider.split(";md5;");
-        String jarUrl = urls[0];
-        String md5 = urls.length > 1 ? urls[1].trim() : "";
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp.jar");
-
-        if (!md5.isEmpty() || useCache) {
-            if (cache.exists() && (useCache || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
-                if (jarLoader.load(cache.getAbsolutePath())) {
-                    callback.success();
-                } else {
-                    callback.error("");
-                }
-                return;
-            }
-        }
-
-        OkGo.<File>get(jarUrl).execute(new AbsCallback<File>() {
-
-            @Override
-            public File convertResponse(okhttp3.Response response) throws Throwable {
-                File cacheDir = cache.getParentFile();
-                if (!cacheDir.exists())
-                    cacheDir.mkdirs();
-                if (cache.exists())
-                    cache.delete();
-                FileOutputStream fos = new FileOutputStream(cache);
-                fos.write(response.body().bytes());
-                fos.flush();
-                fos.close();
-                return cache;
-            }
-
-            @Override
-            public void onSuccess(Response<File> response) {
-                if (response.body().exists()) {
-                    if (jarLoader.load(response.body().getAbsolutePath())) {
-                        callback.success();
-                    } else {
-                        callback.error("");
-                    }
-                } else {
-                    callback.error("");
-                }
-            }
-
-            @Override
-            public void onError(Response<File> response) {
-                super.onError(response);
-                callback.error("");
-            }
-        });
-    }
-
     private void parseJson(String apiUrl, File f) throws Throwable {
         System.out.println("从本地缓存加载" + f.getAbsolutePath());
         BufferedReader bReader = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
@@ -224,8 +165,6 @@ public class ApiConfig {
 
     private void parseJson(String apiUrl, String jsonStr) {
         JsonObject infoJson = new Gson().fromJson(jsonStr, JsonObject.class);
-        // spider
-        spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
         // 远端站点源
         SourceBean firstSite = null;
         for (JsonElement opt : infoJson.get("sites").getAsJsonArray()) {
@@ -235,6 +174,9 @@ public class ApiConfig {
             sb.setKey(siteKey);
             sb.setName(obj.get("name").getAsString().trim());
             sb.setType(obj.get("type").getAsInt());
+            // type 3 sites need a spider jar, which this app no longer loads
+            if (sb.getType() == 3)
+                continue;
             sb.setApi(obj.get("api").getAsString().trim());
             sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
             sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
@@ -265,6 +207,9 @@ public class ApiConfig {
             String ext = obj.has("ext") ? obj.get("ext").getAsJsonObject().toString() : "";
             pb.setExt(ext);
             pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
+            // parse types 2 and 3 were implemented by the spider jar
+            if (pb.getType() >= 2)
+                continue;
             parseBeanList.add(pb);
         }
         // 获取默认解析
@@ -384,26 +329,6 @@ public class ApiConfig {
             }
             liveChannelGroupList.add(liveChannelGroup);
         }
-    }
-
-    public String getSpider() {
-        return spider;
-    }
-
-    public Spider getCSP(SourceBean sourceBean) {
-        return jarLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
-    }
-
-    public Object[] proxyLocal(Map param) {
-        return jarLoader.proxyInvoke(param);
-    }
-
-    public JSONObject jsonExt(String key, LinkedHashMap<String, String> jxs, String url) {
-        return jarLoader.jsonExt(key, jxs, url);
-    }
-
-    public JSONObject jsonExtMix(String flag, String key, String name, LinkedHashMap<String, HashMap<String, String>> jxs, String url) {
-        return jarLoader.jsonExtMix(flag, key, name, jxs, url);
     }
 
     public interface LoadConfigCallback {

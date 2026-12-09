@@ -33,7 +33,8 @@ public class LiveController extends BaseController {
     @Override
     protected void initView() {
         super.initView();
-        mLoading = findViewById(R.id.loading);
+        // this id is declared by dkplayer-ui, not by the app
+        mLoading = findViewById(xyz.doikki.videocontroller.R.id.loading);
     }
 
     public interface LiveControlListener {

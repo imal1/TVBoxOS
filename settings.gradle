@@ -1,3 +1,27 @@
+pluginManagement {
+    repositories {
+        // Aliyun mirrors go first: the upstream hosts below are very slow from mainland China
+        maven { url = "https://maven.aliyun.com/repository/google" }
+        maven { url = "https://maven.aliyun.com/repository/public" }
+        maven { url = "https://maven.aliyun.com/repository/gradle-plugin" }
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven { url = "https://maven.aliyun.com/repository/google" }
+        // also the only place left that serves okgo, autosize, loadsir and tv-recyclerview (jcenter-only artifacts)
+        maven { url = "https://maven.aliyun.com/repository/public" }
+        google()
+        mavenCentral()
+        maven { url = "https://jitpack.io" }
+    }
+}
+
 rootProject.name = "TVBox"
 include ':app'
 include ':player'
