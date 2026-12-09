@@ -523,6 +523,20 @@
                     android:textSize="@dimen/ts_30" />
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/tvComposeLab"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/vs_50"
+                android:layout_marginBottom="@dimen/vs_10"
+                android:background="@drawable/shape_setting_model_focus"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:paddingStart="@dimen/vs_20"
+                android:paddingEnd="@dimen/vs_20"
+                android:text="电视界面验证"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/ts_24" />
+
             <LinearLayout
                 android:id="@+id/llAbout"
                 android:layout_width="match_parent"
