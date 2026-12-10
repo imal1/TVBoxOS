@@ -44,6 +44,54 @@ class DetailViewModelStorageTest {
         return model
     }
 
+    @Test fun doubanCardShowsItsMetadataWithoutCallingAnySite() {
+        val card = DetailMetadata("", "豆瓣热播", "douban:123", "同名影片", "poster", director = "导演")
+        val model = DetailViewModel("", card.vodId, scopeOverride = scope,
+            fetchDetail = { _, _ -> error("豆瓣条目不应请求站点") },
+        )
+        model.ensureLoaded("", card.vodId, card)
+        assertEquals(card, model.uiState.metadata)
+        assertEquals(DetailLoadState.Content, model.uiState.loadState)
+        assertFalse(model.uiState.hasPlayableData)
+        assertEquals(listOf(card.title), model.uiState.quickSearchWords)
+    }
+
+    @Test fun removedSiteKeepsSelectedCollectionCardVisible() {
+        val card = DetailMetadata("removed", "下线站点", "1", "已收藏影片", "poster")
+        val requested = mutableListOf<Pair<String, String>>()
+        val reads = mutableListOf<Pair<String, String>>()
+        val removals = mutableListOf<Pair<String, String>>()
+        val model = DetailViewModel(card.sourceKey, card.vodId, scopeOverride = scope,
+            fetchDetail = { site, id ->
+                requested.add(site to id)
+                Result.failure(IOException("站点已移除"))
+            },
+            readLocalState = { site, id ->
+                reads.add(site to id)
+                null to removals.isEmpty()
+            },
+            writeCollection = { site, id, video ->
+                assertNull(video)
+                removals.add(site to id)
+                false
+            },
+        )
+        model.ensureLoaded(card.sourceKey, card.vodId, card)
+        assertEquals(listOf("removed" to "1"), requested)
+        assertEquals(card, model.uiState.metadata)
+        assertFalse(model.uiState.hasPlayableData)
+        assertEquals(DetailLoadState.Content, model.uiState.loadState)
+        assertEquals(listOf("removed" to "1"), reads)
+        assertTrue(model.uiState.isCollected)
+        assertTrue(model.uiState.canCollect)
+        model.toggleCollect()
+        assertFalse(model.uiState.isCollected)
+        assertFalse(model.uiState.canCollect)
+        model.refreshLocalStateOnResume()
+        model.toggleCollect()
+        assertEquals(listOf("removed" to "1"), removals)
+    }
+
     @After fun close() {
         scope.cancel()
         assertTrue("Exceptions escaped the ViewModel: $escaped", escaped.isEmpty())

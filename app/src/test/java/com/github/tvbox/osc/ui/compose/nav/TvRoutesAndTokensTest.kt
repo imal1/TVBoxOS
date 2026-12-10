@@ -19,6 +19,10 @@ class TvRoutesAndTokensTest {
         assertEquals(sourceKey, parsed?.sourceKey)
         assertEquals(vodId, parsed?.vodId)
 
+        val douban = TvRoutes.parseDetailArgs(TvRoutes.detail("", "douban:123"))
+        assertEquals("", douban?.sourceKey)
+        assertEquals("douban:123", douban?.vodId)
+
         val pushRoute = TvRoutes.detail("push_agent", "http://192.168.1.5:8080/vod/play?id=1&t=2")
         val pushParsed = TvRoutes.parseDetailArgs(pushRoute)
         assertEquals("push_agent", pushParsed?.sourceKey)

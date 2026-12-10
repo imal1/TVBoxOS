@@ -44,7 +44,7 @@ class DetailViewModel internal constructor(
     initialVodId: String,
     private val scopeOverride: CoroutineScope? = null,
     private val fetchDetail: suspend (String, String) -> Result<FetchedDetailBundle?> = TvRepository::fetchDetail,
-    private val writeCollection: suspend (String, String, Movie.Video) -> Boolean = TvRepository::toggleCollect,
+    private val writeCollection: suspend (String, String, Movie.Video?) -> Boolean = TvRepository::toggleCollect,
     private val writeHistory: suspend (Movie.Video, List<DetailLineItem>, DetailPlayLaunch) -> VodInfo = TvRepository::persistHistoryAndBuildVodInfo,
     private val readLocalState: suspend (String, String) -> Pair<DetailHistorySnapshot?, Boolean> = TvRepository::readDetailLocalState,
 ) : ViewModel() {
@@ -88,13 +88,13 @@ class DetailViewModel internal constructor(
         uiState = stateMachine.state
     }
 
-    fun ensureLoaded(sourceKey: String, vodId: String) {
+    fun ensureLoaded(sourceKey: String, vodId: String, card: DetailMetadata? = null) {
         if (hasInitialized) return
         hasInitialized = true
-        loadTarget(sourceKey, vodId)
+        loadTarget(sourceKey, vodId, card)
     }
 
-    fun loadTarget(targetSourceKey: String, targetVodId: String) {
+    fun loadTarget(targetSourceKey: String, targetVodId: String, card: DetailMetadata? = null) {
         localRefreshJob?.cancel()
         detailLoadJob?.cancel()
         quickSearchWordsJob?.cancel()
@@ -109,6 +109,13 @@ class DetailViewModel internal constructor(
         currentDetailGeneration = gen
         rawVideo = null
         syncState()
+
+        if (targetSourceKey.isBlank()) {
+            if (card != null) stateMachine.showCardMetadata(gen, card)
+            else stateMachine.onDetailLoaded(gen, null, null, false)
+            syncState()
+            return
+        }
 
         detailLoadJob = detailScope.launch {
             val result = fetchDetail(targetSourceKey, targetVodId)
@@ -127,17 +134,18 @@ class DetailViewModel internal constructor(
                             storageError = DetailStorageError.RefreshLocal
                         }
                     }
+                } else if (card != null) {
+                    stateMachine.showCardMetadata(gen, card)
                 } else {
-                    val accepted = stateMachine.onDetailLoaded(gen, null, null, false)
-                    if (accepted) {
-                        rawVideo = null
-                    }
+                    stateMachine.onDetailLoaded(gen, null, null, false)
                 }
             }.onFailure { err ->
                 if (gen != currentDetailGeneration) return@launch
-                stateMachine.onDetailFailed(gen, err.message ?: "获取影片详情失败")
+                if (card != null) stateMachine.showCardMetadata(gen, card)
+                else stateMachine.onDetailFailed(gen, err.message ?: "获取影片详情失败")
             }
             syncState()
+            if (rawVideo == null && card != null) refreshLocalStateOnResume()
         }
     }
 
@@ -161,8 +169,8 @@ class DetailViewModel internal constructor(
     }
 
     fun toggleCollect() {
-        if (isTogglingCollect) return
-        val video = rawVideo ?: return
+        if (isTogglingCollect || !uiState.canCollect) return
+        val video = rawVideo
         val targetSourceKey = stateMachine.state.sourceKey
         val targetVodId = stateMachine.state.vodId
         val targetGen = currentDetailGeneration
@@ -249,7 +257,7 @@ class DetailViewModel internal constructor(
     }
 
     fun refreshLocalStateOnResume() {
-        if (stateMachine.state.loadState != DetailLoadState.Content) return
+        if (uiState.loadState != DetailLoadState.Content || uiState.sourceKey.isBlank()) return
         val targetSourceKey = stateMachine.state.sourceKey
         val targetVodId = stateMachine.state.vodId
         val targetGen = currentDetailGeneration
@@ -264,7 +272,7 @@ class DetailViewModel internal constructor(
             if (collectionAtStart == collectionRevision && !isTogglingCollect) {
                 stateMachine.setCollected(collected)
             }
-            if (history != null && historyAtStart == historyRevision) {
+            if (rawVideo != null && history != null && historyAtStart == historyRevision) {
                 stateMachine.restoreHistory(history)
             }
             syncState()

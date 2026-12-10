@@ -100,6 +100,9 @@
 
 -keep class com.orhanobut.hawk.** { *; }
 
+# Room opens the generated database implementation via its no-argument constructor.
+-keep class com.github.tvbox.osc.data.AppDataBase_Impl { public <init>(); }
+
 # 保留Parcelable序列化类不被混淆
 -keep class * implements android.os.Parcelable {
     public static final android.os.Parcelable$Creator *;
@@ -142,6 +145,8 @@
 -keep class org.jsoup.** { *; }
 
 #gson
+# Gson reads the generic superclass of each anonymous TypeToken at runtime.
+-keep,allowobfuscation class * extends com.google.gson.reflect.TypeToken
 # Gson specific classes
 -dontwarn sun.misc.**
 #-keep class com.google.gson.stream.** { *; }

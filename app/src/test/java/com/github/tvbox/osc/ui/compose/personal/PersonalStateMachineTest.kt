@@ -61,7 +61,8 @@ class PersonalStateMachineTest {
         )
         // Normal click opens detail
         val open = sm.onHistoryItemClicked(1, "fallback")
-        assertEquals(PersonalOpenEffect.OpenDetail("a", "2"), open)
+        val card = (open as PersonalOpenEffect.OpenDetail).card
+        assertEquals("a" to "2", card.sourceKey to card.vodId)
 
         // Enter delete mode: deleting index 1 moves focus to neighbor at slot 1 (b:1)
         sm.toggleDeleteMode()
@@ -83,7 +84,7 @@ class PersonalStateMachineTest {
     }
 
     @Test
-    fun collectOpensDetailWhenSourceExistsAndFallsBackToSearchWhenSourceMissing() {
+    fun collectKeepsOriginalSiteIdentityAndMetadataEvenAfterRemoval() {
         val sm = PersonalStateMachine(PersonalTab.Collect)
         sm.onDataLoaded(
             history = emptyList(),
@@ -95,14 +96,11 @@ class PersonalStateMachineTest {
             serverAvailable = false,
         )
 
-        assertEquals(
-            PersonalOpenEffect.OpenDetail("src_ok", "10"),
-            sm.onCollectItemClicked(0, "fallback"),
-        )
-        assertEquals(
-            PersonalOpenEffect.OpenSearch("已下线片"),
-            sm.onCollectItemClicked(1, "fallback"),
-        )
+        val available = (sm.onCollectItemClicked(0, "fallback") as PersonalOpenEffect.OpenDetail).card
+        val removed = (sm.onCollectItemClicked(1, "fallback") as PersonalOpenEffect.OpenDetail).card
+        assertEquals("src_ok" to "10", available.sourceKey to available.vodId)
+        assertEquals("src_removed" to "10", removed.sourceKey to removed.vodId)
+        assertEquals("已下线片", removed.title)
     }
 
     @Test

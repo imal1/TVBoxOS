@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.ui.compose.home
 
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import com.github.tvbox.osc.ui.compose.data.CategoryTabModel
 import com.github.tvbox.osc.ui.compose.theme.TvTokens
 
@@ -35,6 +36,8 @@ data class HomeCardItem(
     val synopsis: String?,
     val sourceName: String?,
     val isDoubanItem: Boolean,
+    val director: String? = null,
+    val actor: String? = null,
 )
 
 sealed interface HomeConfigStatus {
@@ -49,11 +52,6 @@ sealed interface HomeShelfState {
     data object Empty : HomeShelfState
     data class Error(val message: String) : HomeShelfState
     data class Content(val items: List<HomeCardItem>) : HomeShelfState
-}
-
-sealed interface HomeEffect {
-    data class OpenDetail(val sourceKey: String, val vodId: String) : HomeEffect
-    data class OpenSearch(val query: String) : HomeEffect
 }
 
 data class HomeUiState(
@@ -194,19 +192,20 @@ class HomeStateMachine(
         )
     }
 
-    fun onCardConfirmed(item: HomeCardItem): HomeEffect? {
-        return when {
-            item.isDoubanItem -> {
-                val query = item.title.trim()
-                if (query.isEmpty()) null else HomeEffect.OpenSearch(query)
-            }
-
-            !item.sourceKey.isNullOrBlank() && !item.vodId.isNullOrBlank() -> {
-                HomeEffect.OpenDetail(sourceKey = item.sourceKey, vodId = item.vodId)
-            }
-
-            item.title.isNotBlank() -> HomeEffect.OpenSearch(item.title.trim())
-            else -> null
-        }
+    fun onCardConfirmed(item: HomeCardItem): DetailMetadata {
+        val hasSiteIdentity = !item.isDoubanItem && !item.sourceKey.isNullOrBlank() && !item.vodId.isNullOrBlank()
+        return DetailMetadata(
+            sourceKey = if (hasSiteIdentity) item.sourceKey.orEmpty() else "",
+            vodId = if (hasSiteIdentity) item.vodId.orEmpty() else item.stableKey,
+            sourceName = item.sourceName.orEmpty(),
+            title = item.title,
+            posterUrl = item.posterUrl,
+            year = item.year,
+            remarks = item.remarks,
+            type = item.vodClass,
+            synopsis = item.synopsis,
+            director = item.director,
+            actor = item.actor,
+        )
     }
 }

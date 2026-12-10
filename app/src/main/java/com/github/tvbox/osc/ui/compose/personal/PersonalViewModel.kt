@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.ui.compose.data.TvWave2Repository
@@ -92,12 +93,12 @@ class PersonalViewModel(initialTab: PersonalTab) : ViewModel() {
     fun onHistoryClicked(
         index: Int,
         fallbackFocusKey: String,
-        onOpenDetail: (sourceKey: String, vodId: String) -> Unit,
+        onOpenDetail: (DetailMetadata) -> Unit,
         onDeletedFocusNext: (nextFocusKey: String) -> Unit,
     ) {
         when (val effect = stateMachine.planHistoryClick(index, fallbackFocusKey)) {
             is PersonalOpenEffect.OpenDetail -> {
-                onOpenDetail(effect.sourceKey, effect.vodId)
+                onOpenDetail(effect.card)
             }
 
             is PersonalOpenEffect.DeleteHistory -> {
@@ -124,17 +125,12 @@ class PersonalViewModel(initialTab: PersonalTab) : ViewModel() {
     fun onCollectClicked(
         index: Int,
         fallbackFocusKey: String,
-        onOpenDetail: (sourceKey: String, vodId: String) -> Unit,
-        onOpenSearch: (keyword: String) -> Unit,
+        onOpenDetail: (DetailMetadata) -> Unit,
         onDeletedFocusNext: (nextFocusKey: String) -> Unit,
     ) {
         when (val effect = stateMachine.planCollectClick(index, fallbackFocusKey)) {
             is PersonalOpenEffect.OpenDetail -> {
-                onOpenDetail(effect.sourceKey, effect.vodId)
-            }
-
-            is PersonalOpenEffect.OpenSearch -> {
-                onOpenSearch(effect.keyword)
+                onOpenDetail(effect.card)
             }
 
             is PersonalOpenEffect.DeleteCollect -> {

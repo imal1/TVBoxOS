@@ -372,7 +372,7 @@ object TvRepository {
     suspend fun toggleCollect(
         sourceKey: String,
         vodId: String,
-        rawVideo: Movie.Video,
+        rawVideo: Movie.Video?,
     ): Boolean = withRoomKeyedWrite(sourceKey, vodId) {
         val dao = AppDataManager.get().vodCollectDao
         val existing = dao.getVodCollect(sourceKey, vodId)
@@ -381,6 +381,8 @@ object TvRepository {
             EventBus.getDefault().post(RefreshEvent(RefreshEvent.TYPE_HISTORY_REFRESH))
             false
         } else {
+            // A card snapshot can remove an existing favorite, even when the site has disappeared.
+            if (rawVideo == null) return@withRoomKeyedWrite false
             val info = VodInfo().apply {
                 id = vodId
                 name = rawVideo.name

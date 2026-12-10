@@ -42,6 +42,7 @@ import com.github.tvbox.osc.event.RefreshEvent
 import com.github.tvbox.osc.event.ServerEvent
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.ui.compose.category.CategoryScreen
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import com.github.tvbox.osc.ui.compose.detail.DetailScreen
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchorCoordinator
 import com.github.tvbox.osc.ui.compose.home.HomeScreen
@@ -195,6 +196,11 @@ class TvMainActivity : ComponentActivity() {
                     }
                 }
 
+                fun openCardDetail(card: DetailMetadata) {
+                    navController.navigate(TvRoutes.detail(card.sourceKey, card.vodId))
+                    navController.currentBackStackEntry?.savedStateHandle?.set(TvRoutes.CARD_METADATA, card)
+                }
+
                 fun popBackWithFocusRestore() {
                     val previousId = navController.previousBackStackEntry?.id
                     if (previousId != null) {
@@ -246,9 +252,7 @@ class TvMainActivity : ComponentActivity() {
                             onOpenCategory = { typeId, typeName ->
                                 navController.navigate(TvRoutes.category(typeId, typeName))
                             },
-                            onOpenDetail = { sourceKey, vodId ->
-                                navController.navigate(TvRoutes.detail(sourceKey, vodId))
-                            },
+                            onOpenDetail = ::openCardDetail,
                             onOpenSearch = { query ->
                                 navController.navigate(TvRoutes.search(query.orEmpty()))
                             },
@@ -325,7 +329,7 @@ class TvMainActivity : ComponentActivity() {
                         currentRouteKey = entryKey
                         val rawSource = entry.arguments?.getString(TvRoutes.ARG_SOURCE_KEY)
                         val rawVodId = entry.arguments?.getString(TvRoutes.ARG_VOD_ID)
-                        val sourceKey = TvRoutes.decodePathSegment(rawSource).orEmpty()
+                        val sourceKey = TvRoutes.decodeDetailSource(rawSource).orEmpty()
                         val vodId = TvRoutes.decodePathSegment(rawVodId).orEmpty()
 
                         BackHandler {
@@ -336,6 +340,7 @@ class TvMainActivity : ComponentActivity() {
                             routeKey = entryKey,
                             initialSourceKey = sourceKey,
                             initialVodId = vodId,
+                            card = entry.savedStateHandle[TvRoutes.CARD_METADATA],
                             resumeSignal = resumeSignal,
                             focusCoordinator = focusCoordinator,
                             onNavigateBack = { popBackWithFocusRestore() },
@@ -397,12 +402,8 @@ class TvMainActivity : ComponentActivity() {
                             resumeSignal = resumeSignal,
                             focusCoordinator = focusCoordinator,
                             onNavigateBack = { popBackWithFocusRestore() },
-                            onOpenDetail = { sourceKey, vodId ->
-                                navController.navigate(TvRoutes.detail(sourceKey, vodId))
-                            },
-                            onOpenSearch = { keyword ->
-                                navController.navigate(TvRoutes.search(keyword))
-                            },
+                            onOpenDetail = ::openCardDetail,
+                            onOpenPushDetail = { url -> navController.navigate(TvRoutes.detail("push_agent", url)) },
                             onOpenSettingsWithConfigDraft = { draftUrl ->
                                 if (TvInternalCommandBus.enqueueConfigDraft(draftUrl)) {
                                     navController.navigate(TvRoutes.SETTINGS)

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.ui.compose.personal
 
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import com.github.tvbox.osc.ui.compose.focus.FocusItemKey
 import com.github.tvbox.osc.ui.compose.nav.TvInternalCommandBus
 
@@ -41,8 +42,7 @@ data class CollectRecordItem(
 }
 
 sealed interface PersonalOpenEffect {
-    data class OpenDetail(val sourceKey: String, val vodId: String) : PersonalOpenEffect
-    data class OpenSearch(val keyword: String) : PersonalOpenEffect
+    data class OpenDetail(val card: DetailMetadata) : PersonalOpenEffect
     data class DeleteHistory(val item: HistoryRecordItem, val nextFocusKey: String) : PersonalOpenEffect
     data class DeleteCollect(val item: CollectRecordItem, val nextFocusKey: String) : PersonalOpenEffect
 }
@@ -73,7 +73,7 @@ data class PersonalUiState(
  * Pure state machine for Module 5 (History / Collect / LAN Push hub).
  * Enforces generation-isolated refresh, distinct error vs empty states, commit-after-DB-success
  * item-by-item deletion (never optimistic loss on failure), exact neighbor/empty focus fallback,
- * missing-source collect search fallback, and strict push URL validation.
+ * missing-source collect details, and strict push URL validation.
  */
 class PersonalStateMachine(initialTab: PersonalTab = PersonalTab.History) {
 
@@ -202,7 +202,9 @@ class PersonalStateMachine(initialTab: PersonalTab = PersonalTab.History) {
     fun planHistoryClick(index: Int, fallbackFocusKey: String): PersonalOpenEffect? {
         val item = state.historyItems.getOrNull(index) ?: return null
         if (!state.deleteMode) {
-            return PersonalOpenEffect.OpenDetail(item.sourceKey, item.vodId)
+            return PersonalOpenEffect.OpenDetail(
+                DetailMetadata(item.sourceKey, item.sourceName, item.vodId, item.title, item.posterUrl, year = item.year),
+            )
         }
         if (state.deletingKey != null) return null
         val remaining = state.historyItems.toMutableList().apply { removeAt(index) }
@@ -244,11 +246,9 @@ class PersonalStateMachine(initialTab: PersonalTab = PersonalTab.History) {
     fun planCollectClick(index: Int, fallbackFocusKey: String): PersonalOpenEffect? {
         val item = state.collectItems.getOrNull(index) ?: return null
         if (!state.deleteMode) {
-            return if (item.sourceAvailable) {
-                PersonalOpenEffect.OpenDetail(item.sourceKey, item.vodId)
-            } else {
-                PersonalOpenEffect.OpenSearch(item.title)
-            }
+            return PersonalOpenEffect.OpenDetail(
+                DetailMetadata(item.sourceKey, item.sourceName ?: item.sourceKey, item.vodId, item.title, item.posterUrl),
+            )
         }
         if (state.deletingKey != null) return null
         val remaining = state.collectItems.toMutableList().apply { removeAt(index) }

@@ -75,6 +75,7 @@ import com.github.tvbox.osc.ui.compose.components.TvPosterCardModel
 import com.github.tvbox.osc.ui.compose.components.TvTopBar
 import com.github.tvbox.osc.ui.compose.components.TvTopBarAction
 import com.github.tvbox.osc.ui.compose.components.TvTopBarTab
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchor
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchorCoordinator
 import com.github.tvbox.osc.ui.compose.focus.FocusItemKey
@@ -103,7 +104,7 @@ fun HomeScreen(
     resumeSignal: Int,
     focusCoordinator: FocusAnchorCoordinator,
     onOpenCategory: (typeId: String, typeName: String) -> Unit,
-    onOpenDetail: (sourceKey: String, vodId: String) -> Unit,
+    onOpenDetail: (DetailMetadata) -> Unit,
     onOpenSearch: (query: String?) -> Unit,
     onOpenLive: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -521,12 +522,8 @@ fun HomeScreen(
                                                         subText = if (uiState.recommendMode == HomeRecommendMode.WatchHistory) item.sourceName else null,
                                                     ),
                                                     onClick = {
-                                                        val effect = viewModel.stateMachine.onCardConfirmed(item) ?: return@TvPosterCard
                                                         leaveWithAnchor("shelf", item.stableKey, index) {
-                                                            when (effect) {
-                                                                is HomeEffect.OpenDetail -> onOpenDetail(effect.sourceKey, effect.vodId)
-                                                                is HomeEffect.OpenSearch -> onOpenSearch(effect.query)
-                                                            }
+                                                            onOpenDetail(viewModel.stateMachine.onCardConfirmed(item))
                                                         }
                                                     },
                                                     onFocused = {

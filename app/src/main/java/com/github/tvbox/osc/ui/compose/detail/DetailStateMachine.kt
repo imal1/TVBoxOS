@@ -36,16 +36,16 @@ data class DetailMetadata(
     val sourceName: String,
     val vodId: String,
     val title: String,
-    val posterUrl: String?,
-    val year: String?,
-    val area: String?,
-    val lang: String?,
-    val type: String?,
-    val director: String?,
-    val actor: String?,
-    val synopsis: String?,
-    val remarks: String?,
-)
+    val posterUrl: String? = null,
+    val year: String? = null,
+    val area: String? = null,
+    val lang: String? = null,
+    val type: String? = null,
+    val director: String? = null,
+    val actor: String? = null,
+    val synopsis: String? = null,
+    val remarks: String? = null,
+) : java.io.Serializable
 
 data class DetailHistorySnapshot(
     val playFlag: String?,
@@ -97,6 +97,7 @@ data class DetailUiState(
     val vodId: String,
     val loadState: DetailLoadState = DetailLoadState.Loading,
     val metadata: DetailMetadata? = null,
+    val hasSiteDetail: Boolean = false,
     val lines: List<DetailLineItem> = emptyList(),
     val selectedLineFlag: String? = null,
     val selectedEpisodeOriginalIndex: Int = 0,
@@ -108,6 +109,8 @@ data class DetailUiState(
     val quickSearchResults: List<QuickSearchHit> = emptyList(),
     val quickSearchState: DetailQuickSearchState = DetailQuickSearchState.Idle,
 ) {
+    val canCollect: Boolean get() = hasSiteDetail || isCollected
+
     val selectedLine: DetailLineItem?
         get() = lines.firstOrNull { it.flag == selectedLineFlag } ?: lines.firstOrNull()
 
@@ -196,6 +199,7 @@ class DetailStateMachine(
             vodId = payload.vodId,
             loadState = DetailLoadState.Content,
             metadata = metadata,
+            hasSiteDetail = true,
             lines = validLines,
             isCollected = isCollected,
             quickSearchWords = listOfNotNull(cleanText(payload.title)),
@@ -203,6 +207,16 @@ class DetailStateMachine(
         )
         restoreHistory(history)
         return true
+    }
+
+    fun showCardMetadata(generation: Long, card: DetailMetadata) {
+        if (generation != loadGeneration) return
+        state = state.copy(
+            loadState = DetailLoadState.Content,
+            metadata = card,
+            quickSearchWords = listOf(card.title),
+            activeQuickSearchWord = card.title,
+        )
     }
 
     internal fun restoreHistory(history: DetailHistorySnapshot?) {

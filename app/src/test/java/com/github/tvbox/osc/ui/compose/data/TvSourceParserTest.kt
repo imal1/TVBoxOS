@@ -118,10 +118,14 @@ class TvSourceParserTest {
     @Test
     fun parsesDoubanHotJsonIntoDoubanHomeCardsWithoutFakeSiteIdentity() {
         val doubanJson = """
-            {"data": [{"title": "流浪地球", "rate": "8.3", "cover": "https://img/1.jpg"}]}
+            {"data": [{"id":"123", "title":"流浪地球", "cover":"https://img/1.jpg", "directors":["导演甲"], "casts":["演员乙","演员丙"]},
+                      {"id":"456", "title":"流浪地球"}]}
         """.trimIndent()
         val cards = TvSourceParser.parseDoubanHot(doubanJson)
-        assertEquals(1, cards.size)
+        assertEquals(listOf("douban:123", "douban:456"), cards.map { it.stableKey })
+        assertEquals("导演甲", cards[0].director)
+        assertEquals("演员乙、演员丙", cards[0].actor)
+        assertEquals("https://img/1.jpg", cards[0].posterUrl)
         assertEquals("流浪地球", cards[0].title)
         assertTrue(cards[0].isDoubanItem)
         assertEquals(null, cards[0].sourceKey)

@@ -94,6 +94,7 @@ fun DetailScreen(
     routeKey: String,
     initialSourceKey: String,
     initialVodId: String,
+    card: DetailMetadata? = null,
     resumeSignal: Int,
     focusCoordinator: FocusAnchorCoordinator,
     onNavigateBack: () -> Unit,
@@ -135,7 +136,7 @@ fun DetailScreen(
     }
 
     LaunchedEffect(viewModel) {
-        viewModel.ensureLoaded(initialSourceKey, initialVodId)
+        viewModel.ensureLoaded(initialSourceKey, initialVodId, card)
     }
 
     // Re-read Room collect/history when returning from PlayActivity
@@ -145,7 +146,7 @@ fun DetailScreen(
         }
     }
 
-    val zoneItems = remember(uiState.lines, uiState.displayEpisodes, uiState.hasPlayableData) {
+    val zoneItems = remember(uiState.lines, uiState.displayEpisodes, uiState.hasPlayableData, uiState.canCollect) {
         mapOf(
             "header" to listOf(backBtnKey),
             "actions" to buildList {
@@ -156,7 +157,7 @@ fun DetailScreen(
                 if (uiState.hasPlayableData) {
                     add(reverseBtnKey)
                 }
-                add(collectBtnKey)
+                if (uiState.canCollect) add(collectBtnKey)
             },
             "state" to listOf(retryBtnKey, backBtnKey),
             "lines" to uiState.lines.map { FocusItemKey.forAction("line_${it.flag}") },
@@ -483,6 +484,7 @@ fun DetailScreen(
                                     text = if (uiState.isCollected) "已收藏" else "收藏",
                                     icon = TvIconKind.Collect,
                                     selected = uiState.isCollected,
+                                    enabled = uiState.canCollect,
                                     onClick = { viewModel.toggleCollect() },
                                     modifier = Modifier.tvFocusTarget(
                                         key = collectBtnKey,

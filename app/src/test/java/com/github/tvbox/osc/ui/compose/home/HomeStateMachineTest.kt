@@ -53,19 +53,22 @@ class HomeStateMachineTest {
     }
 
     @Test
-    fun threeRecommendModesRouteClicksToDistinctTargets() {
+    fun threeRecommendModesOpenSelectedDetailsWithTheirOwnIdentity() {
         val sm = HomeStateMachine(initialMode = HomeRecommendMode.DoubanHot)
         val gen1 = sm.onConfigReady(sourceKey = "fixture_a", sourceName = "本地测试源甲", tabs = emptyList())
         val douban = sampleDoubanItem("星际回响")
         sm.onShelfLoaded(gen1, listOf(douban))
 
         val doubanEffect = sm.onCardConfirmed(douban)
-        assertEquals(HomeEffect.OpenSearch("星际回响"), doubanEffect)
+        assertEquals("", doubanEffect.sourceKey)
+        assertEquals(douban.stableKey, doubanEffect.vodId)
+        assertEquals(douban.title, doubanEffect.title)
+        assertEquals(douban.posterUrl, doubanEffect.posterUrl)
 
         val gen2 = sm.selectRecommendMode(HomeRecommendMode.SiteRecommend)
         val siteVod = sampleSiteItem("fixture_a", "1", "测试影片甲01")
         sm.onShelfLoaded(gen2, listOf(siteVod))
-        assertEquals(HomeEffect.OpenDetail("fixture_a", "1"), sm.onCardConfirmed(siteVod))
+        assertEquals("fixture_a" to "1", sm.onCardConfirmed(siteVod).let { it.sourceKey to it.vodId })
 
         val gen3 = sm.selectRecommendMode(HomeRecommendMode.WatchHistory)
         val historyVod = HomeCardItem(
@@ -82,7 +85,7 @@ class HomeStateMachineTest {
             isDoubanItem = false,
         )
         sm.onShelfLoaded(gen3, listOf(historyVod))
-        assertEquals(HomeEffect.OpenDetail("fixture_b", "1"), sm.onCardConfirmed(historyVod))
+        assertEquals("fixture_b" to "1", sm.onCardConfirmed(historyVod).let { it.sourceKey to it.vodId })
         assertEquals("上次看到第一集", (sm.state.shelfState as HomeShelfState.Content).items.first().remarks)
     }
 

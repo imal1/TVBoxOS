@@ -46,6 +46,7 @@ import com.github.tvbox.osc.ui.compose.components.TvPosterCard
 import com.github.tvbox.osc.ui.compose.components.TvPosterCardModel
 import com.github.tvbox.osc.ui.compose.components.TvQrCodeBox
 import com.github.tvbox.osc.ui.compose.data.TvWave2Repository
+import com.github.tvbox.osc.ui.compose.detail.DetailMetadata
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchor
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchorCoordinator
 import com.github.tvbox.osc.ui.compose.focus.FocusItemKey
@@ -75,8 +76,8 @@ fun PersonalScreen(
     resumeSignal: Int,
     focusCoordinator: FocusAnchorCoordinator,
     onNavigateBack: () -> Unit,
-    onOpenDetail: (sourceKey: String, vodId: String) -> Unit,
-    onOpenSearch: (keyword: String) -> Unit,
+    onOpenDetail: (DetailMetadata) -> Unit,
+    onOpenPushDetail: (String) -> Unit,
     onOpenSettingsWithConfigDraft: (draftUrl: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -282,7 +283,7 @@ fun PersonalScreen(
                     focusCoordinator.saveAnchor(
                         FocusAnchor(routeKey = routeKey, zone = "push", stableKey = pushClipboardKey),
                     )
-                    onOpenDetail("push_agent", action.url)
+                    onOpenPushDetail(action.url)
                 } else {
                     viewModel.setPushFeedback("当前配置未包含 push_agent 推送源，无法解析推送链接；如需修改配置地址请前往「设置」")
                 }
@@ -439,7 +440,7 @@ fun PersonalScreen(
                                             viewModel.onHistoryClicked(
                                                 index = index,
                                                 fallbackFocusKey = activeTabFocusKey,
-                                                onOpenDetail = { sk, vid ->
+                                                onOpenDetail = { card ->
                                                     focusCoordinator.saveAnchor(
                                                         FocusAnchor(
                                                             routeKey = routeKey,
@@ -450,7 +451,7 @@ fun PersonalScreen(
                                                             scrollOffset = historyGridState.firstVisibleItemScrollOffset,
                                                         ),
                                                     )
-                                                    onOpenDetail(sk, vid)
+                                                    onOpenDetail(card)
                                                 },
                                                 onDeletedFocusNext = { nextKey ->
                                                     focusKeyAfterFrame(nextKey)
@@ -503,7 +504,7 @@ fun PersonalScreen(
                                             key = item.stableKey,
                                             title = item.title,
                                             posterUrl = item.posterUrl,
-                                            badgeBottomRight = if (item.sourceAvailable) null else "原源已移除 · 确认搜索",
+                                            badgeBottomRight = if (item.sourceAvailable) null else "原站点已移除",
                                             subText = item.sourceName ?: item.sourceKey,
                                         ),
                                         deleteMode = uiState.deleteMode,
@@ -511,7 +512,7 @@ fun PersonalScreen(
                                             viewModel.onCollectClicked(
                                                 index = index,
                                                 fallbackFocusKey = activeTabFocusKey,
-                                                onOpenDetail = { sk, vid ->
+                                                onOpenDetail = { card ->
                                                     focusCoordinator.saveAnchor(
                                                         FocusAnchor(
                                                             routeKey = routeKey,
@@ -522,20 +523,7 @@ fun PersonalScreen(
                                                             scrollOffset = collectGridState.firstVisibleItemScrollOffset,
                                                         ),
                                                     )
-                                                    onOpenDetail(sk, vid)
-                                                },
-                                                onOpenSearch = { keyword ->
-                                                    focusCoordinator.saveAnchor(
-                                                        FocusAnchor(
-                                                            routeKey = routeKey,
-                                                            zone = "collect",
-                                                            stableKey = item.stableKey,
-                                                            slotIndex = index,
-                                                            scrollIndex = collectGridState.firstVisibleItemIndex,
-                                                            scrollOffset = collectGridState.firstVisibleItemScrollOffset,
-                                                        ),
-                                                    )
-                                                    onOpenSearch(keyword)
+                                                    onOpenDetail(card)
                                                 },
                                                 onDeletedFocusNext = { nextKey ->
                                                     focusKeyAfterFrame(nextKey)

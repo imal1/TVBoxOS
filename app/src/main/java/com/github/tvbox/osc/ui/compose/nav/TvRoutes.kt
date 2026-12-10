@@ -43,6 +43,8 @@ object TvRoutes {
     const val ARG_TYPE_NAME = "typeName"
     const val ARG_SOURCE_KEY = "sourceKey"
     const val ARG_VOD_ID = "vodId"
+    const val CARD_METADATA = "cardMetadata"
+    private const val NO_SITE = "~" // Outside the URL-safe Base64 alphabet.
     const val ARG_QUERY = "query"
     const val ARG_TAB = "tab"
 
@@ -50,7 +52,10 @@ object TvRoutes {
         "category/${encodePathSegment(typeId)}/${encodePathSegment(typeName)}"
 
     fun detail(sourceKey: String, vodId: String): String =
-        "detail/${encodePathSegment(sourceKey)}/${encodePathSegment(vodId)}"
+        "detail/${if (sourceKey.isEmpty()) NO_SITE else encodePathSegment(sourceKey)}/${encodePathSegment(vodId)}"
+
+    fun decodeDetailSource(encoded: String?): String? =
+        if (encoded == NO_SITE) "" else decodePathSegment(encoded)
 
     fun search(query: String = ""): String =
         if (query.isEmpty()) "search?query=" else "search?query=${encodePathSegment(query)}"
@@ -66,7 +71,7 @@ object TvRoutes {
         if (!route.startsWith("detail/")) return null
         val parts = route.removePrefix("detail/").split("/")
         if (parts.size != 2) return null
-        val sourceKey = decodePathSegment(parts[0]) ?: return null
+        val sourceKey = decodeDetailSource(parts[0]) ?: return null
         val vodId = decodePathSegment(parts[1]) ?: return null
         return TvDetailRouteArgs(sourceKey = sourceKey, vodId = vodId)
     }

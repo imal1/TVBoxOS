@@ -98,6 +98,8 @@ object TvSourceParser {
             synopsis = stripHtmlSimple(video.des),
             sourceName = sourceName.ifBlank { sk },
             isDoubanItem = false,
+            director = video.director,
+            actor = video.actor,
         )
     }
 
@@ -221,23 +223,29 @@ object TvSourceParser {
         return runCatching {
             val root = JsonParser.parseString(json).asJsonObject
             val arr = root.getAsJsonArray("data") ?: return emptyList()
-            arr.mapNotNull { el ->
+            arr.mapIndexedNotNull { index, el ->
+                if (!el.isJsonObject) return@mapIndexedNotNull null
                 val obj = el.asJsonObject
-                val title = obj.get("title")?.asString?.trim().orEmpty()
-                if (title.isEmpty()) return@mapNotNull null
-                val cover = obj.get("cover")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                fun text(key: String) = obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.ifBlank { null }
+                fun credits(key: String) = obj.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+                    ?.mapNotNull { it.takeIf { name -> name.isJsonPrimitive }?.asString?.trim()?.ifBlank { null } }
+                    ?.joinToString("、")?.ifBlank { null }
+                val title = text("title") ?: return@mapIndexedNotNull null
+                val identity = text("id") ?: text("url") ?: "$title:$index"
                 HomeCardItem(
-                    stableKey = "douban:$title",
+                    stableKey = "douban:$identity",
                     sourceKey = null,
                     vodId = null,
                     title = title,
-                    posterUrl = cover,
+                    posterUrl = text("cover"),
                     year = null,
                     remarks = null,
                     vodClass = null,
                     synopsis = null,
                     sourceName = "豆瓣热播",
                     isDoubanItem = true,
+                    director = credits("directors"),
+                    actor = credits("casts"),
                 )
             }
         }.getOrDefault(emptyList())

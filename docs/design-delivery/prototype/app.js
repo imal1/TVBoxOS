@@ -105,6 +105,7 @@
 
     /* Detail */
     detailVodId: "dune2",
+    detailMetadataOnly: false,
     detailLineIdx: 0,
     detailEpisodeIdx: 0,
     detailReverseOrder: false,
@@ -487,7 +488,7 @@
                   <span class="dock-hint">方向键 ↓ 展开更多行 · 确认进入</span>
                 </header>
                 <div class="dock-scroll-viewport"><div class="dock-row-grid" style="--shelf-columns:${columns}">
-                  ${items.map((vod, i) => renderPosterCard(vod, {focusId: `home-card-${i}`, action: modeLabel === "豆瓣热播" ? "open-douban-search" : "open-vod", badgeBottom: vod.badgeBottom || vod.vod_remarks, subText: vod.remainingText || "", row: Math.floor(i / columns)})).join("")}
+                  ${items.map((vod, i) => renderPosterCard(vod, {focusId: `home-card-${i}`, action: modeLabel === "豆瓣热播" ? "open-douban-detail" : "open-vod", badgeBottom: vod.badgeBottom || vod.vod_remarks, subText: vod.remainingText || "", row: Math.floor(i / columns)})).join("")}
                 </div></div>
               </section>
           </div>
@@ -615,7 +616,7 @@
     const vod = getVodById(state.detailVodId);
     const isFav = state.favorites.includes(vod.id);
     const isBroken = state.viewState === "broken-poster";
-    const lines = vod.lines || [];
+    const lines = state.detailMetadataOnly ? [] : vod.lines || [];
     const curLine = lines[state.detailLineIdx] || lines[0] || { name: "暂无线路", episodes: [] };
     const eps = curLine.episodes || [];
     const displayEps = state.detailReverseOrder
@@ -640,7 +641,7 @@
             ${ICONS.back}
             <span>返回</span>
           </button>
-          <span class="topbar-app-tag">数据源：${escapeHtml(vod.siteName)}</span>
+          <span class="topbar-app-tag">数据源：${state.detailMetadataOnly ? "豆瓣热播" : escapeHtml(vod.siteName)}</span>
         </div>
 
         <div class="detail-top-grid">
@@ -696,7 +697,7 @@
 
             <!-- Strictly 4 Primary Actions from TVBoxOS_O Detail Spec -->
             <div class="detail-actions">
-              <button type="button" class="tv-btn is-primary" data-focusable="true" data-focus-id="detail-play" data-focus-label="立即播放" data-action="start-vod-play">
+              <button type="button" class="tv-btn is-primary" ${state.detailMetadataOnly ? 'disabled' : 'data-focusable="true"'} data-focus-id="detail-play" data-focus-label="立即播放" data-action="start-vod-play">
                 ${ICONS.play}
                 <span>立即播放</span>
               </button>
@@ -704,11 +705,11 @@
                 ${ICONS.search}
                 <span>快速搜索</span>
               </button>
-              <button type="button" class="tv-btn ${state.detailReverseOrder ? "is-active" : ""}" data-focusable="true" data-focus-id="detail-reverse" data-focus-label="切换剧集倒序" data-action="toggle-reverse-order">
+              <button type="button" class="tv-btn ${state.detailReverseOrder ? "is-active" : ""}" ${state.detailMetadataOnly ? 'disabled' : 'data-focusable="true"'} data-focus-id="detail-reverse" data-focus-label="切换剧集倒序" data-action="toggle-reverse-order">
                 ${ICONS.sort}
                 <span>${state.detailReverseOrder ? "已倒序" : "倒序"}</span>
               </button>
-              <button type="button" class="tv-btn ${isFav ? "is-active" : ""}" data-focusable="true" data-focus-id="detail-collect" data-focus-label="收藏影片" data-action="toggle-collect">
+              <button type="button" class="tv-btn ${isFav ? "is-active" : ""}" ${state.detailMetadataOnly ? 'disabled' : 'data-focusable="true"'} data-focus-id="detail-collect" data-focus-label="收藏影片" data-action="toggle-collect">
                 ${ICONS.collect}
                 <span>${isFav ? "已收藏" : "收藏"}</span>
               </button>
@@ -740,7 +741,7 @@
 
           ${
             displayEps.length === 0
-              ? `<div style="padding:20px;text-align:center;color:var(--tv-text-muted);">暂无播放数据</div>`
+              ? `<div style="padding:20px;text-align:center;color:var(--tv-text-muted);">暂无播放数据，可通过「快速搜索」查找片源。</div>`
               : `
                 <div class="episode-grid">
                   ${displayEps
@@ -2444,22 +2445,15 @@
         break;
       }
 
-      case "open-douban-search": {
-        const vod = getVodById(el.dataset.vodId);
-        state.searchQuery = vod.vod_name;
-        state.searchActiveQuery = vod.vod_name;
-        showToast(`豆瓣热播无站内 vod_id，已带「${vod.vod_name}」直达跨源搜索`);
-        navigateTo("search", { focusId: "search-res-0" });
-        break;
-      }
-
+      case "open-douban-detail":
       case "open-vod": {
+        state.detailMetadataOnly = el.dataset.action === "open-douban-detail";
         const vodId = el.dataset.vodId;
         state.detailVodId = vodId;
         state.detailLineIdx = 0;
         state.detailEpisodeIdx = 0;
         state.detailReverseOrder = false;
-        navigateTo("detail", { focusId: "detail-play" });
+        navigateTo("detail", { focusId: state.detailMetadataOnly ? "detail-quick-search" : "detail-play" });
         break;
       }
 
@@ -2553,6 +2547,7 @@
 
       case "apply-quick-source": {
         const vod = getVodById(state.detailVodId);
+        state.detailMetadataOnly = false;
         vod.siteName = el.dataset.site;
         state.modal = null;
         state.currentFocusId = "detail-play";
