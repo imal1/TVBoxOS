@@ -5,6 +5,7 @@ import androidx.room.Delete;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Transaction;
 import androidx.room.Update;
 
 /**
@@ -15,6 +16,25 @@ import androidx.room.Update;
  */
 @Dao
 public interface CacheDao {
+    @Transaction
+    default long resolveEpisodeProgress(String key, String legacyKey, String urlKey) {
+        Cache current = getCache(key);
+        if (current != null) return CacheManager.position(current);
+
+        Cache source = getCache(legacyKey);
+        boolean fromUrl = source == null;
+        if (fromUrl) source = getCache(urlKey);
+        if (source == null) return 0L;
+
+        long position = CacheManager.position(source);
+        Cache migrated = new Cache();
+        migrated.key = key;
+        migrated.data = source.data;
+        save(migrated);
+        if (fromUrl) delete(source);
+        return position;
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     long save(Cache cache);
 

@@ -35,8 +35,9 @@
         android:usesCleartextTraffic="true">
 
         <activity
-            android:name=".ui.activity.HomeActivity"
+            android:name=".ui.compose.TvMainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -47,32 +48,13 @@
         </activity>
 
         <activity
-            android:name=".ui.activity.LivePlayActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.activity.DetailActivity"
-            android:screenOrientation="landscape" />
-        <activity
             android:name=".ui.activity.PlayActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.activity.PushActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.activity.SearchActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.compose.ComposeLabActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
+
         <activity
-            android:name=".ui.activity.SettingActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.activity.HistoryActivity"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".ui.activity.CollectActivity"
+            android:name=".ui.activity.LivePlayActivity"
+            android:exported="false"
             android:screenOrientation="landscape" />
 
         <receiver android:name=".receiver.SearchReceiver" android:exported="false">
@@ -95,13 +77,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <meta-data
-            android:name="design_width_in_dp"
-            android:value="1280" />
-        <meta-data
-            android:name="design_height_in_dp"
-            android:value="720" />
     </application>
 
 </manifest>

@@ -22,6 +22,7 @@ import com.google.gson.JsonObject;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
+import com.github.tvbox.osc.data.RoomAccess;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONObject;
@@ -36,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @author pj567
@@ -50,6 +52,8 @@ public class ApiConfig {
     private List<LiveChannelGroup> liveChannelGroupList;
     private List<ParseBean> parseBeanList;
     private List<String> vipParseFlags;
+    private final AtomicLong configLoadSeq = new AtomicLong(0L);
+    private volatile long activeConfigVersion = 0L;
 
     private SourceBean emptyHome = new SourceBean();
 
@@ -58,6 +62,11 @@ public class ApiConfig {
         sourceBeanList = new LinkedHashMap<>();
         liveChannelGroupList = new ArrayList<>();
         parseBeanList = new ArrayList<>();
+        vipParseFlags = new ArrayList<>();
+    }
+
+    public long getActiveConfigVersion() {
+        return activeConfigVersion;
     }
 
     public static ApiConfig get() {
@@ -72,6 +81,8 @@ public class ApiConfig {
     }
 
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
+        final long reqSeq = configLoadSeq.incrementAndGet();
+        OkGo.getInstance().cancelTag("api_config_load");
         String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
             callback.error("-1");
@@ -80,7 +91,11 @@ public class ApiConfig {
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && cache.exists()) {
             try {
+                if (reqSeq != configLoadSeq.get()) {
+                    return;
+                }
                 parseJson(apiUrl, cache);
+                activeConfigVersion = reqSeq;
                 callback.success();
                 return;
             } catch (Throwable th) {
@@ -92,12 +107,17 @@ public class ApiConfig {
             apiFix = clanToAddress(apiUrl);
         }
         OkGo.<String>get(apiFix)
+                .tag("api_config_load")
                 .execute(new AbsCallback<String>() {
                     @Override
                     public void onSuccess(Response<String> response) {
+                        if (reqSeq != configLoadSeq.get()) {
+                            return;
+                        }
                         try {
                             String json = response.body();
-                            parseJson(apiUrl, response.body());
+                            parseJson(apiUrl, json);
+                            activeConfigVersion = reqSeq;
                             try {
                                 File cacheDir = cache.getParentFile();
                                 if (!cacheDir.exists())
@@ -121,9 +141,13 @@ public class ApiConfig {
                     @Override
                     public void onError(Response<String> response) {
                         super.onError(response);
+                        if (reqSeq != configLoadSeq.get()) {
+                            return;
+                        }
                         if (cache.exists()) {
                             try {
                                 parseJson(apiUrl, cache);
+                                activeConfigVersion = reqSeq;
                                 callback.success();
                                 return;
                             } catch (Throwable th) {
@@ -161,33 +185,55 @@ public class ApiConfig {
         parseJson(apiUrl, sb.toString());
     }
 
-    private void parseJson(String apiUrl, String jsonStr) {
+    private static String safeHawkGetString(String key, String defaultValue) {
+        try {
+            return Hawk.isBuilt() ? Hawk.get(key, defaultValue) : defaultValue;
+        } catch (Throwable ignored) {
+            return defaultValue;
+        }
+    }
+
+    public void parseJson(String apiUrl, String jsonStr) {
         JsonObject infoJson = new Gson().fromJson(jsonStr, JsonObject.class);
+        if (infoJson == null) {
+            throw new IllegalArgumentException("Empty config json");
+        }
+        sourceBeanList.clear();
+        mHomeSource = null;
         // 远端站点源
         SourceBean firstSite = null;
-        for (JsonElement opt : infoJson.get("sites").getAsJsonArray()) {
-            JsonObject obj = (JsonObject) opt;
-            SourceBean sb = new SourceBean();
-            String siteKey = obj.get("key").getAsString().trim();
-            sb.setKey(siteKey);
-            sb.setName(obj.get("name").getAsString().trim());
-            sb.setType(obj.get("type").getAsInt());
-            // type 3 sites need a spider jar, which this app no longer loads
-            if (sb.getType() == 3)
-                continue;
-            sb.setApi(obj.get("api").getAsString().trim());
-            sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
-            sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
-            sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
-            sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
-            sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
-            sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
-            if (firstSite == null)
-                firstSite = sb;
-            sourceBeanList.put(siteKey, sb);
+        JsonElement sitesEl = infoJson.get("sites");
+        if (sitesEl != null && sitesEl.isJsonArray()) {
+            for (JsonElement opt : sitesEl.getAsJsonArray()) {
+                if (opt == null || !opt.isJsonObject()) {
+                    continue;
+                }
+                JsonObject obj = opt.getAsJsonObject();
+                SourceBean sb = new SourceBean();
+                String siteKey = DefaultConfig.safeJsonString(obj, "key", "");
+                if (siteKey.isEmpty()) {
+                    continue;
+                }
+                sb.setKey(siteKey);
+                sb.setName(DefaultConfig.safeJsonString(obj, "name", siteKey));
+                sb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
+                // type 3 sites need a spider jar, which this app no longer loads
+                if (sb.getType() == 3)
+                    continue;
+                sb.setApi(DefaultConfig.safeJsonString(obj, "api", ""));
+                sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
+                sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
+                sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
+                sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
+                sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
+                sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
+                if (firstSite == null)
+                    firstSite = sb;
+                sourceBeanList.put(siteKey, sb);
+            }
         }
         if (sourceBeanList != null && sourceBeanList.size() > 0) {
-            String home = Hawk.get(HawkConfig.HOME_API, "");
+            String home = safeHawkGetString(HawkConfig.HOME_API, "");
             SourceBean sh = getSource(home);
             if (sh == null)
                 setSourceBean(firstSite);
@@ -196,24 +242,42 @@ public class ApiConfig {
         }
         // 需要使用vip解析的flag
         vipParseFlags = DefaultConfig.safeJsonStringList(infoJson, "flags");
+        if (vipParseFlags == null) {
+            vipParseFlags = new ArrayList<>();
+        }
         // 解析地址
-        for (JsonElement opt : infoJson.get("parses").getAsJsonArray()) {
-            JsonObject obj = (JsonObject) opt;
-            ParseBean pb = new ParseBean();
-            pb.setName(obj.get("name").getAsString().trim());
-            pb.setUrl(obj.get("url").getAsString().trim());
-            String ext = obj.has("ext") ? obj.get("ext").getAsJsonObject().toString() : "";
-            pb.setExt(ext);
-            pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
-            // parse types 2 and 3 were implemented by the spider jar
-            if (pb.getType() >= 2)
-                continue;
-            parseBeanList.add(pb);
+        parseBeanList.clear();
+        mDefaultParse = null;
+        JsonElement parsesEl = infoJson.get("parses");
+        if (parsesEl != null && parsesEl.isJsonArray()) {
+            for (JsonElement opt : parsesEl.getAsJsonArray()) {
+                if (opt == null || !opt.isJsonObject()) {
+                    continue;
+                }
+                JsonObject obj = opt.getAsJsonObject();
+                String name = DefaultConfig.safeJsonString(obj, "name", "");
+                String url = DefaultConfig.safeJsonString(obj, "url", "");
+                if (name.isEmpty() || url.isEmpty()) {
+                    continue;
+                }
+                ParseBean pb = new ParseBean();
+                pb.setName(name);
+                pb.setUrl(url);
+                String ext = (obj.has("ext") && obj.get("ext").isJsonObject())
+                        ? obj.get("ext").getAsJsonObject().toString()
+                        : "";
+                pb.setExt(ext);
+                pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
+                // parse types 2 and 3 were implemented by the spider jar
+                if (pb.getType() >= 2)
+                    continue;
+                parseBeanList.add(pb);
+            }
         }
         // 获取默认解析
         if (parseBeanList != null && parseBeanList.size() > 0) {
-            String defaultParse = Hawk.get(HawkConfig.DEFAULT_PARSE, "");
-            if (!TextUtils.isEmpty(defaultParse))
+            String defaultParse = safeHawkGetString(HawkConfig.DEFAULT_PARSE, "");
+            if (defaultParse != null && !defaultParse.isEmpty())
                 for (ParseBean pb : parseBeanList) {
                     if (pb.getName().equals(defaultParse))
                         setDefaultParse(pb);
@@ -223,36 +287,44 @@ public class ApiConfig {
         }
         // 直播源
         liveChannelGroupList.clear();           //修复从后台切换重复加载频道列表
-        try {
-            String lives = infoJson.get("lives").getAsJsonArray().toString();
-            int index = lives.indexOf("proxy://");
-            if (index != -1) {
-                int endIndex = lives.lastIndexOf("\"");
-                String url = lives.substring(index, endIndex);
-                url = DefaultConfig.checkReplaceProxy(url);
+        JsonElement livesEl = infoJson.get("lives");
+        if (livesEl != null && livesEl.isJsonArray()) {
+            try {
+                String lives = livesEl.getAsJsonArray().toString();
+                int index = lives.indexOf("proxy://");
+                if (index != -1) {
+                    int endIndex = lives.lastIndexOf("\"");
+                    String url = lives.substring(index, endIndex);
+                    url = DefaultConfig.checkReplaceProxy(url);
 
-                //clan
-                String extUrl = Uri.parse(url).getQueryParameter("ext");
-                if (extUrl != null && !extUrl.isEmpty()) {
-                    String extUrlFix = new String(Base64.decode(extUrl, Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
-                    if (extUrlFix.startsWith("clan://")) {
-                        extUrlFix = clanContentFix(clanToAddress(apiUrl), extUrlFix);
-                        extUrlFix = Base64.encodeToString(extUrlFix.getBytes("UTF-8"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
-                        url = url.replace(extUrl, extUrlFix);
+                    //clan
+                    String extUrl = Uri.parse(url).getQueryParameter("ext");
+                    if (extUrl != null && !extUrl.isEmpty()) {
+                        String extUrlFix = new String(Base64.decode(extUrl, Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
+                        if (extUrlFix.startsWith("clan://")) {
+                            extUrlFix = clanContentFix(clanToAddress(apiUrl), extUrlFix);
+                            extUrlFix = Base64.encodeToString(extUrlFix.getBytes("UTF-8"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
+                            url = url.replace(extUrl, extUrlFix);
+                        }
                     }
+                    LiveChannelGroup liveChannelGroup = new LiveChannelGroup();
+                    liveChannelGroup.setGroupName(url);
+                    liveChannelGroupList.add(liveChannelGroup);
+                } else {
+                    loadLives(livesEl.getAsJsonArray());
                 }
-                LiveChannelGroup liveChannelGroup = new LiveChannelGroup();
-                liveChannelGroup.setGroupName(url);
-                liveChannelGroupList.add(liveChannelGroup);
-            } else {
-                loadLives(infoJson.get("lives").getAsJsonArray());
+            } catch (Throwable th) {
+                th.printStackTrace();
             }
-        } catch (Throwable th) {
-            th.printStackTrace();
         }
         // 广告地址
-        for (JsonElement host : infoJson.getAsJsonArray("ads")) {
-            AdBlocker.addAdHost(host.getAsString());
+        JsonElement adsEl = infoJson.get("ads");
+        if (adsEl != null && adsEl.isJsonArray()) {
+            for (JsonElement host : adsEl.getAsJsonArray()) {
+                if (host != null && host.isJsonPrimitive()) {
+                    AdBlocker.addAdHost(host.getAsString());
+                }
+            }
         }
 
     }
@@ -321,16 +393,25 @@ public class ApiConfig {
         return sourceBeanList.get(key);
     }
 
+    private static void safeHawkPutString(String key, String value) {
+        try {
+            if (Hawk.isBuilt()) {
+                RoomAccess.savePreference(key, value);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public void setSourceBean(SourceBean sourceBean) {
         this.mHomeSource = sourceBean;
-        Hawk.put(HawkConfig.HOME_API, sourceBean.getKey());
+        safeHawkPutString(HawkConfig.HOME_API, sourceBean.getKey());
     }
 
     public void setDefaultParse(ParseBean parseBean) {
         if (this.mDefaultParse != null)
             this.mDefaultParse.setDefault(false);
         this.mDefaultParse = parseBean;
-        Hawk.put(HawkConfig.DEFAULT_PARSE, parseBean.getName());
+        safeHawkPutString(HawkConfig.DEFAULT_PARSE, parseBean.getName());
         parseBean.setDefault(true);
     }
 

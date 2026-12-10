@@ -44,16 +44,29 @@ public class ControlManager {
     }
 
     public String getAddress(boolean local) {
-        return local ? mServer.getLoadAddress() : mServer.getServerAddress();
+        RemoteServer server = mServer;
+        if (server == null || !server.isStarting()) {
+            return "";
+        }
+        return local ? server.getLoadAddress() : server.getServerAddress();
     }
 
-    public void startServer() {
-        if (mServer != null) {
+    public boolean isRunning() {
+        RemoteServer server = mServer;
+        return server != null && server.isStarting();
+    }
+
+    public synchronized void startServer() {
+        if (mServer != null && mServer.isStarting()) {
             return;
         }
+        mServer = null;
+        if (RemoteServer.serverPort < 9978 || RemoteServer.serverPort >= 9999) {
+            RemoteServer.serverPort = 9978;
+        }
         do {
-            mServer = new RemoteServer(RemoteServer.serverPort, mContext);
-            mServer.setDataReceiver(new DataReceiver() {
+            RemoteServer candidate = new RemoteServer(RemoteServer.serverPort, mContext);
+            candidate.setDataReceiver(new DataReceiver() {
                 @Override
                 public void onTextReceived(String text) {
                     if (!TextUtils.isEmpty(text)) {
@@ -79,18 +92,22 @@ public class ControlManager {
                 }
             });
             try {
-                mServer.start();
+                candidate.start();
+                mServer = candidate;
                 break;
             } catch (IOException ex) {
                 RemoteServer.serverPort++;
-                mServer.stop();
+                candidate.stop();
             }
         } while (RemoteServer.serverPort < 9999);
     }
 
-    public void stopServer() {
-        if (mServer != null && mServer.isStarting()) {
-            mServer.stop();
+    public synchronized void stopServer() {
+        if (mServer != null) {
+            if (mServer.isStarting()) {
+                mServer.stop();
+            }
+            mServer = null;
         }
     }
 }

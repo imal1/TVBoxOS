@@ -10,10 +10,8 @@ import androidx.room.migration.Migration;
 import androidx.sqlite.db.SupportSQLiteDatabase;
 
 import com.github.tvbox.osc.base.App;
-import com.github.tvbox.osc.util.FileUtils;
 
 import java.io.File;
-import java.io.IOException;
 
 
 /**
@@ -25,8 +23,9 @@ import java.io.IOException;
 public class AppDataManager {
     private static final int DB_FILE_VERSION = 3;
     private static final String DB_NAME = "tvbox";
+    private static final Object DB_LOCK = new Object();
     private static AppDataManager manager;
-    private static AppDataBase dbInstance;
+    private static volatile AppDataBase dbInstance;
 
     private AppDataManager() {
     }
@@ -110,58 +109,74 @@ public class AppDataManager {
         return DB_NAME + ".v" + DB_FILE_VERSION + ".db";
     }
 
+    public static Object getDbLock() {
+        return DB_LOCK;
+    }
+
+    public static File getDatabaseFile() {
+        return App.getInstance().getDatabasePath(dbPath());
+    }
+
     public static AppDataBase get() {
+        RoomAccess.requireDatabaseAvailable();
+        return openDatabase();
+    }
+
+    private static AppDataBase openDatabase() {
         if (manager == null) {
             throw new RuntimeException("AppDataManager is no init");
         }
-        if (dbInstance == null)
-            dbInstance = Room.databaseBuilder(App.getInstance(), AppDataBase.class, dbPath())
-                    .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-                    //.addMigrations(MIGRATION_1_2)
-                    //.addMigrations(MIGRATION_2_3)
-                    //.addMigrations(MIGRATION_3_4)
-                    //.addMigrations(MIGRATION_4_5)
-                    .addCallback(new RoomDatabase.Callback() {
-                        @Override
-                        public void onCreate(@NonNull SupportSQLiteDatabase db) {
-                            super.onCreate(db);
-//                        LOG.i("数据库第一次创建成功");
-                        }
-
-                        @Override
-                        public void onOpen(@NonNull SupportSQLiteDatabase db) {
-                            super.onOpen(db);
-//                        LOG.i("数据库打开成功");
-                        }
-                    }).allowMainThreadQueries()//可以在主线程操作
-                    .build();
-        return dbInstance;
-    }
-
-    public static boolean backup(File path) throws IOException {
-        if (dbInstance != null && dbInstance.isOpen()) {
-            dbInstance.close();
+        AppDataBase current = dbInstance;
+        if (current != null && current.isOpen()) {
+            return current;
         }
-        File db = App.getInstance().getDatabasePath(dbPath());
-        if (db.exists()) {
-            FileUtils.copyFile(db, path);
-            return true;
-        } else {
-            return false;
+        synchronized (DB_LOCK) {
+            if (dbInstance == null || !dbInstance.isOpen()) {
+                dbInstance = Room.databaseBuilder(App.getInstance(), AppDataBase.class, dbPath())
+                        .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                        //.addMigrations(MIGRATION_1_2)
+                        //.addMigrations(MIGRATION_2_3)
+                        //.addMigrations(MIGRATION_3_4)
+                        //.addMigrations(MIGRATION_4_5)
+                        .addCallback(new RoomDatabase.Callback() {
+                            @Override
+                            public void onCreate(@NonNull SupportSQLiteDatabase db) {
+                                super.onCreate(db);
+                            }
+
+                            @Override
+                            public void onOpen(@NonNull SupportSQLiteDatabase db) {
+                                super.onOpen(db);
+                            }
+                        }).allowMainThreadQueries()
+                        .build();
+            }
+            return dbInstance;
         }
     }
 
-    public static boolean restore(File path) throws IOException {
-        if (dbInstance != null && dbInstance.isOpen()) {
-            dbInstance.close();
+    public static void closeForMaintenance() {
+        synchronized (DB_LOCK) {
+            if (dbInstance != null) {
+                try {
+                    if (dbInstance.isOpen()) {
+                        dbInstance.close();
+                    }
+                } finally {
+                    dbInstance = null;
+                }
+            }
         }
-        File db = App.getInstance().getDatabasePath(dbPath());
-        if (db.exists()) {
-            db.delete();
-        }
-        if (!db.getParentFile().exists())
-            db.getParentFile().mkdirs();
-        FileUtils.copyFile(path, db);
-        return true;
     }
+
+    public static AppDataBase reopenAndVerify() {
+        synchronized (DB_LOCK) {
+            closeForMaintenance();
+            AppDataBase reopened = openDatabase();
+            // Trigger actual open & schema/integrity read check
+            reopened.getOpenHelper().getReadableDatabase().getVersion();
+            return reopened;
+        }
+    }
+
 }

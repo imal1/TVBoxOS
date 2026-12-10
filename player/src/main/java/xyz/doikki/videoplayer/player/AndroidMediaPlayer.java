@@ -23,6 +23,10 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
     private int mBufferedPercent;
     private Context mAppContext;
     private boolean mIsPreparing;
+    private boolean awaitingRender;
+    private boolean started;
+    private Float pendingSpeed;
+    private final PrepareLifecycleGuard mGuard = new PrepareLifecycleGuard();
 
     public AndroidMediaPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -30,6 +34,10 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void initPlayer() {
+        started = false;
+        awaitingRender = false;
+        mGuard.reset();
+        mIsPreparing = false;
         mMediaPlayer = new MediaPlayer();
         setOptions();
         mMediaPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
@@ -43,26 +51,35 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
+        mGuard.onBeginDataSource();
         try {
             mMediaPlayer.setDataSource(mAppContext, Uri.parse(path), headers);
         } catch (Exception e) {
+            mGuard.onDataSourceFailed();
             mPlayerEventListener.onError();
         }
     }
 
     @Override
     public void setDataSource(AssetFileDescriptor fd) {
+        mGuard.onBeginDataSource();
         try {
             mMediaPlayer.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
         } catch (Exception e) {
+            mGuard.onDataSourceFailed();
             mPlayerEventListener.onError();
         }
     }
 
     @Override
     public void start() {
+        mGuard.onResume();
+        if (mIsPreparing) return;
         try {
             mMediaPlayer.start();
+            started = true;
+            applyPendingSpeed();
+            if (awaitingRender && isAudioOnly()) onInfo(mMediaPlayer, MEDIA_INFO_RENDERING_START, 0);
         } catch (IllegalStateException e) {
             mPlayerEventListener.onError();
         }
@@ -70,6 +87,11 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void pause() {
+        started = false;
+        if (mIsPreparing) {
+            mGuard.onPauseDuringPrepare();
+            return;
+        }
         try {
             mMediaPlayer.pause();
         } catch (IllegalStateException e) {
@@ -79,6 +101,8 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void stop() {
+        started = false;
+        awaitingRender = false;
         try {
             mMediaPlayer.stop();
         } catch (IllegalStateException e) {
@@ -88,16 +112,27 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void prepareAsync() {
+        if (!mGuard.canPrepareAsync() || mMediaPlayer == null) {
+            return;
+        }
         try {
+            started = false;
+            mGuard.onStartPrepare();
+            awaitingRender = true;
             mIsPreparing = true;
             mMediaPlayer.prepareAsync();
         } catch (IllegalStateException e) {
+            awaitingRender = false;
+            mIsPreparing = false;
             mPlayerEventListener.onError();
         }
     }
 
     @Override
     public void reset() {
+        awaitingRender = false;
+        mGuard.reset();
+        mIsPreparing = false;
         stop();
         mMediaPlayer.reset();
         mMediaPlayer.setSurface(null);
@@ -121,6 +156,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void release() {
+        awaitingRender = false;
         mMediaPlayer.setOnErrorListener(null);
         mMediaPlayer.setOnCompletionListener(null);
         mMediaPlayer.setOnInfoListener(null);
@@ -191,13 +227,17 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void setSpeed(float speed) {
-        // only support above Android M
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                mMediaPlayer.setPlaybackParams(mMediaPlayer.getPlaybackParams().setSpeed(speed));
-            } catch (Exception e) {
-                mPlayerEventListener.onError();
-            }
+        pendingSpeed = speed;
+        if (started && mMediaPlayer.isPlaying()) applyPendingSpeed();
+    }
+
+    private void applyPendingSpeed() {
+        if (pendingSpeed == null) return;
+        try {
+            mMediaPlayer.setPlaybackParams(mMediaPlayer.getPlaybackParams().setSpeed(pendingSpeed));
+            pendingSpeed = null;
+        } catch (RuntimeException e) {
+            mPlayerEventListener.onError();
         }
     }
 
@@ -221,12 +261,16 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
+        started = false;
+        awaitingRender = false;
+        mIsPreparing = false;
         mPlayerEventListener.onError();
         return true;
     }
 
     @Override
     public void onCompletion(MediaPlayer mp) {
+        started = false;
         mPlayerEventListener.onCompletion();
     }
 
@@ -234,13 +278,10 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
     public boolean onInfo(MediaPlayer mp, int what, int extra) {
         //解决MEDIA_INFO_VIDEO_RENDERING_START多次回调问题
         if (what == AbstractPlayer.MEDIA_INFO_RENDERING_START) {
-            if (mIsPreparing) {
-                mPlayerEventListener.onInfo(what, extra);
-                mIsPreparing = false;
-            }
-        } else {
-            mPlayerEventListener.onInfo(what, extra);
+            if (!awaitingRender) return true;
+            awaitingRender = false;
         }
+        mPlayerEventListener.onInfo(what, extra);
         return true;
     }
 
@@ -251,27 +292,25 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void onPrepared(MediaPlayer mp) {
-        mPlayerEventListener.onPrepared();
-        start();
-        // 修复播放纯音频时状态出错问题
-        if (!isVideo()) {
-            mPlayerEventListener.onInfo(AbstractPlayer.MEDIA_INFO_RENDERING_START, 0);
-        }
+        mPlayerEventListener.onPrepared(() -> {
+            if (mp != mMediaPlayer || !mIsPreparing) return;
+            mIsPreparing = false;
+            if (!mGuard.consumePausedOnPrepared() && mGuard.shouldStartOnPrepared()) start();
+        });
     }
 
-    private boolean isVideo() {
+    private boolean isAudioOnly() {
+        boolean audio = false;
         try {
-            MediaPlayer.TrackInfo[] trackInfo = mMediaPlayer.getTrackInfo();
-            for (MediaPlayer.TrackInfo info :
-                    trackInfo) {
-                if (info.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO) {
-                    return true;
-                }
+            for (MediaPlayer.TrackInfo track : mMediaPlayer.getTrackInfo()) {
+                int type = track.getTrackType();
+                if (type == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO) return false;
+                if (type == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) audio = true;
             }
-        } catch (Exception e) {
+        } catch (Exception ignored) {
             return false;
         }
-        return false;
+        return audio;
     }
 
     @Override

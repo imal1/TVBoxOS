@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TVBoxOS_O 交互式设计稿</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- 顶部画布外评审工具条 -->
+    <header class="review-bar" aria-label="设计稿评审工具条">
+      <div class="review-brand">
+        <span>TVBoxOS_O</span>
+        <span class="review-brand-tag">10-Foot 交互原型</span>
+      </div>
+
+      <nav class="review-modules" id="reviewModules" aria-label="8大功能模块快速跳转">
+        <button type="button" class="rv-pill is-active" data-goto="home">首页</button>
+        <button type="button" class="rv-pill" data-goto="category">分类筛选</button>
+        <button type="button" class="rv-pill" data-goto="detail">影片详情</button>
+        <button type="button" class="rv-pill" data-goto="vod-player">点播播放</button>
+        <button type="button" class="rv-pill" data-goto="live-player">电视直播</button>
+        <button type="button" class="rv-pill" data-goto="search">搜索</button>
+        <button type="button" class="rv-pill" data-goto="history">历史</button>
+        <button type="button" class="rv-pill" data-goto="collect">收藏</button>
+        <button type="button" class="rv-pill" data-goto="push">推送</button>
+        <button type="button" class="rv-pill" data-goto="settings">设置</button>
+      </nav>
+
+      <div class="review-controls">
+        <select id="stateSelect" class="rv-select" aria-label="模拟数据与异常状态">
+          <option value="normal">状态：正常</option>
+          <option value="loading">状态：加载中</option>
+          <option value="empty">状态：空列表</option>
+          <option value="error">状态：加载失败</option>
+          <option value="broken-poster">状态：海报裂图兜底</option>
+        </select>
+
+        <button type="button" id="materialToggle" class="rv-toggle" title="切换 Haze 2.2.0 实时玻璃材质与低端电视盒子纯色降级 Token">
+          材质：液态玻璃
+        </button>
+
+        <button type="button" id="safeAreaToggle" class="rv-toggle" title="显示 1920×1080 电视过扫描安全边距参考线">
+          安全区参考线
+        </button>
+
+        <button type="button" id="tokenToggle" class="rv-toggle" title="查看可映射到 Compose Theme 的 Design Token">
+          Token 规范
+        </button>
+      </div>
+    </header>
+
+    <!-- 中央 16:9 电视等比画布 -->
+    <main class="stage-viewport" id="stageViewport">
+      <div class="tv-bezel" id="tvBezel">
+        <div class="tv-stage" id="tvStage" data-material="glass" role="application" aria-label="TVBoxOS_O 电视端交互界面"></div>
+
+        <!-- 过扫描安全区参考线层 -->
+        <div class="safe-area-guide" id="safeAreaGuide" hidden aria-hidden="true">
+          <div class="safe-area-inner"></div>
+        </div>
+
+        <!-- 电视端全局轻提示 -->
+        <div class="tv-toast" id="tvToast" role="status" aria-live="polite" hidden></div>
+      </div>
+    </main>
+
+    <!-- 底部虚拟遥控器与焦点状态条 -->
+    <footer class="remote-bar" aria-label="遥控器按键模拟与焦点状态">
+      <div class="remote-keys">
+        <button type="button" class="rm-btn" data-key="ArrowUp" title="方向键 上 (↑)">↑</button>
+        <button type="button" class="rm-btn" data-key="ArrowDown" title="方向键 下 (↓)">↓</button>
+        <button type="button" class="rm-btn" data-key="ArrowLeft" title="方向键 左 (←)">←</button>
+        <button type="button" class="rm-btn" data-key="ArrowRight" title="方向键 右 (→)">→</button>
+        <button type="button" class="rm-btn rm-ok" data-key="Enter" title="确认键 (Enter)">确认</button>
+        <button type="button" class="rm-btn" data-key="Escape" title="返回键 (Esc / Backspace)">返回</button>
+        <button type="button" class="rm-btn" data-key="KeyM" title="菜单键 (M) — 呼出直播设置或点播控制">菜单 (M)</button>
+      </div>
+
+      <div class="remote-status">
+        <span>当前页面：<strong id="statusRoute">首页 · 推荐</strong></span>
+        <span>当前焦点：<strong id="statusFocus">home-card-0</strong></span>
+        <span>支持键盘 ↑↓←→ / Enter / Esc / M 与鼠标点击</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 画布外 Design Token 规范抽屉 -->
+  <aside class="token-drawer" id="tokenDrawer" hidden aria-label="Compose Design Token 规范">
+    <div class="token-drawer-head">
+      <span>Compose for TV Design Tokens</span>
+      <button type="button" id="tokenClose" class="rv-toggle">关闭</button>
+    </div>
+    <div class="token-drawer-body" id="tokenDrawerBody"></div>
+  </aside>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

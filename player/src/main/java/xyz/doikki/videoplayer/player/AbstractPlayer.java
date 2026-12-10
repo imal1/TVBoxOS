@@ -167,6 +167,11 @@ public abstract class AbstractPlayer {
 
         void onPrepared();
 
+        default void onPrepared(Runnable afterPrepared) {
+            onPrepared();
+            afterPrepared.run();
+        }
+
         void onVideoSizeChanged(int width, int height);
 
     }

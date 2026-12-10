@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "docs/design-spec.html",
+  "entry": "docs/design-spec.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-12-09T10:04:13.234Z",
+  "updatedAt": "2026-12-09T10:04:13.234Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

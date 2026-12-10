@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "docs/prototype/index.html",
+  "entry": "docs/prototype/index.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-12-09T10:03:31.874Z",
+  "updatedAt": "2026-12-09T10:03:31.874Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

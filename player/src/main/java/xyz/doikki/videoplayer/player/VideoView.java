@@ -127,6 +127,9 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     private int mPlayerBackgroundColor;
 
+    protected final PrepareLifecycleGuard mPrepareGuard = new PrepareLifecycleGuard();
+    private boolean renderedFirstFrame;
+
     public VideoView(@NonNull Context context) {
         this(context, null);
     }
@@ -181,10 +184,20 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void start() {
+        if (mCurrentPlayState == STATE_PREPARING) {
+            if (mPrepareGuard.isPausedDuringPrepare()) {
+                mPrepareGuard.onResume();
+                if (mMediaPlayer != null) {
+                    mMediaPlayer.start();
+                }
+            }
+            return;
+        }
         if (isInIdleState()
                 || isInStartAbortState()) {
             startPlay();
         } else if (isInPlaybackState()) {
+            mPrepareGuard.onResume();
             startInPlaybackState();
         }
     }
@@ -282,19 +295,32 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
         mPlayerContainer.addView(mRenderView.getView(), 0, params);
     }
 
+    public boolean hasRenderedFirstFrame() {
+        return renderedFirstFrame;
+    }
+
     /**
      * 开始准备播放（直接播放）
      */
     protected void startPrepare(boolean reset) {
+        renderedFirstFrame = false;
         if (reset) {
+            if (mCurrentPlayState == STATE_ERROR) setPlayState(STATE_IDLE);
             mMediaPlayer.reset();
             //重新设置option，media player reset之后，option会失效
             setOptions();
         }
+        mPrepareGuard.onBeginDataSource();
         if (prepareDataSource()) {
+            if (!mPrepareGuard.canPrepareAsync() || mMediaPlayer == null || mCurrentPlayState == STATE_ERROR) {
+                return;
+            }
+            mPrepareGuard.onStartPrepare();
             mMediaPlayer.prepareAsync();
-            setPlayState(STATE_PREPARING);
-            setPlayerState(isFullScreen() ? PLAYER_FULL_SCREEN : isTinyScreen() ? PLAYER_TINY_SCREEN : PLAYER_NORMAL);
+            if (mMediaPlayer != null && mCurrentPlayState != STATE_ERROR) {
+                setPlayState(STATE_PREPARING);
+                setPlayerState(isFullScreen() ? PLAYER_FULL_SCREEN : isTinyScreen() ? PLAYER_TINY_SCREEN : PLAYER_NORMAL);
+            }
         }
     }
 
@@ -331,6 +357,17 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void pause() {
+        if (mCurrentPlayState == STATE_PREPARING) {
+            mPrepareGuard.onPauseDuringPrepare();
+            if (mMediaPlayer != null) {
+                mMediaPlayer.pause();
+            }
+            if (mAudioFocusHelper != null && !isMute()) {
+                mAudioFocusHelper.abandonFocus();
+            }
+            mPlayerContainer.setKeepScreenOn(false);
+            return;
+        }
         if (isInPlaybackState()
                 && mMediaPlayer.isPlaying()) {
             mMediaPlayer.pause();
@@ -346,8 +383,18 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      * 继续播放
      */
     public void resume() {
+        if (mCurrentPlayState == STATE_PREPARING) {
+            if (mPrepareGuard.isPausedDuringPrepare()) {
+                mPrepareGuard.onResume();
+                if (mMediaPlayer != null) {
+                    mMediaPlayer.start();
+                }
+            }
+            return;
+        }
         if (isInPlaybackState()
                 && !mMediaPlayer.isPlaying()) {
+            mPrepareGuard.onResume();
             mMediaPlayer.start();
             setPlayState(STATE_PLAYING);
             if (mAudioFocusHelper != null && !isMute()) {
@@ -361,6 +408,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      * 释放播放器
      */
     public void release() {
+        mPrepareGuard.reset();
         if (!isInIdleState()) {
             //释放播放器
             if (mMediaPlayer != null) {
@@ -522,11 +570,19 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     @Override
     public void onPrepared() {
         setPlayState(STATE_PREPARED);
-        if (!isMute() && mAudioFocusHelper != null) {
-            mAudioFocusHelper.requestFocus();
-        }
         if (mCurrentPosition > 0) {
             seekTo(mCurrentPosition);
+        }
+        if (mPrepareGuard.consumePausedOnPrepared()) {
+            setPlayState(STATE_PAUSED);
+            if (mAudioFocusHelper != null && !isMute()) {
+                mAudioFocusHelper.abandonFocus();
+            }
+            mPlayerContainer.setKeepScreenOn(false);
+            return;
+        }
+        if (!isMute() && mAudioFocusHelper != null) {
+            mAudioFocusHelper.requestFocus();
         }
     }
 
@@ -543,8 +599,16 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
                 setPlayState(STATE_BUFFERED);
                 break;
             case AbstractPlayer.MEDIA_INFO_RENDERING_START: // 视频/音频开始渲染
-                setPlayState(STATE_PLAYING);
-                mPlayerContainer.setKeepScreenOn(true);
+                renderedFirstFrame = true;
+                if (!mPrepareGuard.shouldStartOnPrepared()
+                        || mCurrentPlayState == STATE_PAUSED
+                        || (mMediaPlayer != null && !mMediaPlayer.isPlaying())) {
+                    setPlayState(STATE_PAUSED);
+                    mPlayerContainer.setKeepScreenOn(false);
+                } else {
+                    setPlayState(STATE_PLAYING);
+                    mPlayerContainer.setKeepScreenOn(true);
+                }
                 break;
             case AbstractPlayer.MEDIA_INFO_VIDEO_ROTATION_CHANGED:
                 if (mRenderView != null) mRenderView.setVideoRotation(extra);
@@ -557,6 +621,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void onError() {
+        mPrepareGuard.onDataSourceFailed();
         mPlayerContainer.setKeepScreenOn(false);
         setPlayState(STATE_ERROR);
     }

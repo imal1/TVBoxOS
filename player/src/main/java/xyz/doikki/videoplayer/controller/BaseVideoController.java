@@ -32,7 +32,7 @@ import xyz.doikki.videoplayer.util.PlayerUtils;
  * 1.播放器状态改变: {@link #handlePlayerStateChanged(int)}
  * 2.播放状态改变: {@link #handlePlayStateChanged(int)}
  * 3.控制视图的显示和隐藏: {@link #handleVisibilityChanged(boolean, Animation)}
- * 4.播放进度改变: {@link #handleSetProgress(int, int)}
+ * 4.播放进度改变: {@link #onProgress(long, long)}
  * 5.锁定状态改变: {@link #handleLockStateChanged(boolean)}
  * 6.设备方向监听: {@link #onOrientationChanged(int)}
  * Created by Doikki on 2017/4/12.
@@ -314,7 +314,7 @@ public abstract class BaseVideoController extends FrameLayout
     protected Runnable mShowProgress = new Runnable() {
         @Override
         public void run() {
-            int pos = setProgress();
+            long pos = setProgress();
             if (mControlWrapper.isPlaying()) {
                 postDelayed(this, (long) ((1000 - pos % 1000) / mControlWrapper.getSpeed()));
             } else {
@@ -323,11 +323,17 @@ public abstract class BaseVideoController extends FrameLayout
         }
     };
 
-    private int setProgress() {
-        int position = (int) mControlWrapper.getCurrentPosition();
-        int duration = (int) mControlWrapper.getDuration();
-        handleSetProgress(duration, position);
-        return position;
+    public static long normalizeDurationMs(long duration) {
+        return Math.max(0L, duration);
+    }
+
+    public static long normalizePositionMs(long position) {
+        return Math.max(0L, position);
+    }
+
+    private long setProgress() {
+        return dispatchProgress(mControlWrapper.getDuration(), mControlWrapper.getCurrentPosition(),
+                mControlComponents.keySet(), this::onProgress);
     }
 
     /**
@@ -632,13 +638,25 @@ public abstract class BaseVideoController extends FrameLayout
         }
     }
 
-    private void handleSetProgress(int duration, int position) {
-        for (Map.Entry<IControlComponent, Boolean> next
-                : mControlComponents.entrySet()) {
-            IControlComponent component = next.getKey();
-            component.setProgress(duration, position);
+    public interface ProgressListener {
+        void onProgress(long duration, long position);
+    }
+
+    public static long dispatchProgress(long duration, long position,
+                                        Iterable<IControlComponent> components, ProgressListener listener) {
+        duration = normalizeDurationMs(duration);
+        position = normalizePositionMs(position);
+        int legacyDuration = (int) Math.min(duration, Integer.MAX_VALUE);
+        int legacyPosition = (int) Math.min(position, Integer.MAX_VALUE);
+        for (IControlComponent component : components) {
+            component.setProgress(legacyDuration, legacyPosition);
         }
-        setProgress(duration, position);
+        listener.onProgress(duration, position);
+        return position;
+    }
+
+    protected void onProgress(long duration, long position) {
+        setProgress((int) Math.min(duration, Integer.MAX_VALUE), (int) Math.min(position, Integer.MAX_VALUE));
     }
 
     /**

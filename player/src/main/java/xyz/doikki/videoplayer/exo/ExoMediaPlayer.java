@@ -6,6 +6,8 @@ import android.os.SystemClock;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
+import androidx.media3.common.C;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -33,6 +35,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private PlaybackParameters mSpeedPlaybackParameters;
 
     private boolean mIsPreparing;
+    private boolean awaitingRender;
+    private boolean renderedFrame;
     private MediaTransferRate transferRate;
 
     private LoadControl mLoadControl;
@@ -110,6 +114,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mSpeedPlaybackParameters != null) {
             mInternalPlayer.setPlaybackParameters(mSpeedPlaybackParameters);
         }
+        awaitingRender = true;
+        renderedFrame = false;
         mIsPreparing = true;
         mInternalPlayer.setMediaSource(mMediaSource);
         mInternalPlayer.prepare();
@@ -117,6 +123,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void reset() {
+        awaitingRender = false;
         transferRate = null;
         if (mInternalPlayer != null) {
             mInternalPlayer.stop();
@@ -151,6 +158,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void release() {
+        awaitingRender = false;
         transferRate = null;
         if (mInternalPlayer != null) {
             mInternalPlayer.removeListener(this);
@@ -241,9 +249,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
-                mPlayerEventListener.onPrepared();
-                mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                 mIsPreparing = false;
+                mPlayerEventListener.onPrepared();
             }
             return;
         }
@@ -261,7 +268,22 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    public void onRenderedFirstFrame() {
+        renderedFrame = true;
+    }
+
+    @Override
+    public void onEvents(Player player, Player.Events events) {
+        if (!awaitingRender || mIsPreparing || !player.isPlaying() || mPlayerEventListener == null) return;
+        Tracks tracks = player.getCurrentTracks();
+        if (!renderedFrame && (!tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) || tracks.containsType(C.TRACK_TYPE_VIDEO))) return;
+        awaitingRender = false;
+        mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
+    }
+
+    @Override
     public void onPlayerError(PlaybackException error) {
+        awaitingRender = false;
         if (mPlayerEventListener != null) {
             mPlayerEventListener.onError();
         }
