@@ -412,7 +412,8 @@
         </div>
 
         <div class="topbar-right">
-          <span class="topbar-app-tag od-truncate">${escapeHtml(DATA.appName)} · ${escapeHtml(state.settings.homeSource)}</span>
+          <div class="source-picker"><button type="button" class="topbar-app-tag source-trigger" data-focusable="true" data-focus-id="top-source" data-action="open-source-menu" data-focus-label="选择数据源" aria-haspopup="menu" aria-expanded="${state.modal?.type === 'top-source'}">${escapeHtml(state.settings.homeSource)} ▾</button>
+          ${state.modal?.type === 'top-source' ? `<div class="source-menu" role="menu" aria-label="选择数据源">${DATA.sources.map((src,i) => `<button type="button" role="menuitemradio" aria-checked="${src === state.settings.homeSource}" data-focusable="true" data-action="apply-setting-select" data-key="homeSource" data-val="${escapeHtml(src)}" data-focus-id="source-option-${i}" data-focus-label="${escapeHtml(src)}">${escapeHtml(src)}<span>${src === state.settings.homeSource ? '✓' : ''}</span></button>`).join('')}</div>` : ''}</div>
           ${rightBtns}
           <span class="topbar-clock" id="tvClock">${getClockString()}</span>
         </div>
@@ -438,8 +439,8 @@
       return `
         <div class="state-panel">
           ${ICONS.film}
-          <div style="font-size:20px;font-weight:600;color:#FFF;">暂无${escapeHtml(contextLabel)}内容</div>
-          <div style="font-size:14px;color:var(--tv-text-muted);">当前数据源或筛选条件下没有可展示的条目</div>
+          <div style="font-size:30px;font-weight:600;color:#FFF;">暂无${escapeHtml(contextLabel)}内容</div>
+          <div style="font-size:24px;color:var(--tv-text-muted);">当前数据源或筛选条件下没有可展示的条目</div>
           <button type="button" class="tv-btn is-primary" data-focusable="true" data-focus-id="state-reset-btn" data-focus-label="恢复正常态" data-action="recover-state">
             恢复示例数据
           </button>
@@ -449,8 +450,8 @@
     return `
       <div class="state-panel">
         ${ICONS.alert}
-        <div style="font-size:20px;font-weight:600;color:#FFF;">${escapeHtml(contextLabel)}加载失败</div>
-        <div style="font-size:14px;color:var(--tv-text-muted);">接口超时或当前数据源不可达，请检查网络或切换数据源</div>
+        <div style="font-size:30px;font-weight:600;color:#FFF;">${escapeHtml(contextLabel)}加载失败</div>
+        <div style="font-size:24px;color:var(--tv-text-muted);">接口超时或当前数据源不可达，请检查网络或切换数据源</div>
         <div class="od-row" style="--od-gap:12px;">
           <button type="button" class="tv-btn is-primary" data-focusable="true" data-focus-id="state-retry-btn" data-focus-label="重试加载" data-action="recover-state">
             重试加载
@@ -469,7 +470,7 @@
   function renderHomeView() {
     const items = getHomeListItems();
     const focusedVod = items.find((v) => v.id === state.homeFocusedVodId) || items[0] || DATA.catalog[0];
-    const columns = 7;
+    const columns = 5;
     const isBroken = state.viewState === "broken-poster";
     const modeLabel = state.settings.homeRecommend;
     const shelfBody =
@@ -509,18 +510,12 @@
 
         <!-- Android TV Left Hero Information Block -->
         <section class="home-hero-info" id="homeHeroInfo">
-          <div class="hero-eyebrow-row">
-            <button
-              type="button"
-              class="hero-mode-badge"
-              data-focusable="true"
-              data-focus-id="home-mode-switch"
-              data-focus-label="切换首页推荐模式"
-              data-action="cycle-home-recommend"
-            >
-              <span>首页推荐：${escapeHtml(modeLabel)}</span>
-            </button>
-            <span class="hero-source-label">${escapeHtml(focusedVod.siteName)}</span>
+          <div class="hero-eyebrow-row" role="group" aria-label="推荐片单">
+            ${["豆瓣热播", "站点推荐", "观看历史"].map((mode, i) => `
+              <button type="button" class="hero-mode-badge" aria-pressed="${mode === modeLabel}"
+                data-focusable="true" data-focus-id="home-mode-${i}" data-focus-label="${mode}"
+                data-action="select-home-recommend" data-mode="${mode}">${mode}</button>
+            `).join("")}
           </div>
           <h1 class="hero-title od-truncate" id="heroTitle">${escapeHtml(focusedVod.vod_name)}</h1>
           <div class="hero-meta-line" id="heroMeta">
@@ -740,7 +735,7 @@
                 )
                 .join("")}
             </div>
-            <span style="font-size:13px;color:var(--tv-text-muted);">选集即播 · 支持长集名自动截断</span>
+            <span style="font-size:23px;color:var(--tv-text-muted);">选集即播 · 支持长集名自动截断</span>
           </div>
 
           ${
@@ -811,10 +806,10 @@
           showCenterHud
             ? `
               <div class="player-center-hud">
-                <div style="font-size:17px;font-weight:600;color:${state.vodStatusMode === "error" ? "var(--tv-danger)" : "#FFF"};">
+                <div style="font-size:27px;font-weight:600;color:${state.vodStatusMode === "error" ? "var(--tv-danger)" : "#FFF"};">
                   ${escapeHtml(centerTitle)}
                 </div>
-                <div style="font-size:12px;color:var(--tv-text-muted);">
+                <div style="font-size:22px;color:var(--tv-text-muted);">
                   ${escapeHtml(formatTime(state.vodPositionSec))} / ${escapeHtml(formatTime(state.vodDurationSec))} · ${escapeHtml(curLine.name)}
                 </div>
               </div>
@@ -829,7 +824,7 @@
                 <span>${escapeHtml(curLine.name)}</span>
                 <span>·</span>
                 <span>${escapeHtml(epName)}</span>
-                <span class="hero-rating-badge" style="padding:1px 6px;font-size:11px;">${ICONS.star}<span>${escapeHtml(vod.rating)}</span></span>
+                <span class="hero-rating-badge" style="padding:1px 6px;font-size:21px;">${ICONS.star}<span>${escapeHtml(vod.rating)}</span></span>
                 ${(vod.qualityBadges || []).slice(0, 2).map((b) => `<span class="tech-spec-badge">${escapeHtml(b)}</span>`).join("")}
               </div>
               <h1 class="vod-apple-title od-truncate">${escapeHtml(vod.vod_name)}</h1>
@@ -918,11 +913,11 @@
                     <div class="vod-drawer-poster"><img src="${escapeHtml(vod.vod_pic)}" alt="${escapeHtml(vod.vod_name)}" /></div>
                     <div class="od-stack" style="--od-gap:6px;">
                       <div class="od-row" style="--od-gap:8px;">
-                        <strong style="font-size:16px;color:#FFF;">${escapeHtml(vod.vod_name)}</strong>
-                        <span style="font-size:13px;color:var(--tv-text-secondary);">${escapeHtml(vod.vod_year)} · ${escapeHtml(vod.vod_area)} · ${escapeHtml(vod.vod_class)}</span>
+                        <strong style="font-size:26px;color:#FFF;">${escapeHtml(vod.vod_name)}</strong>
+                        <span style="font-size:23px;color:var(--tv-text-secondary);">${escapeHtml(vod.vod_year)} · ${escapeHtml(vod.vod_area)} · ${escapeHtml(vod.vod_class)}</span>
                       </div>
-                      <div class="od-clamp-2" style="font-size:13px;line-height:1.5;color:var(--tv-text-secondary);">${escapeHtml(vod.vod_content)}</div>
-                      <div class="od-truncate" style="font-size:12px;color:var(--tv-text-muted);">导演：${escapeHtml(vod.vod_director)} ｜ 主演：${escapeHtml(vod.vod_actor)}</div>
+                      <div class="od-clamp-2" style="font-size:23px;line-height:1.5;color:var(--tv-text-secondary);">${escapeHtml(vod.vod_content)}</div>
+                      <div class="od-truncate" style="font-size:22px;color:var(--tv-text-muted);">导演：${escapeHtml(vod.vod_director)} ｜ 主演：${escapeHtml(vod.vod_actor)}</div>
                     </div>
                   </div>
                 </div>
@@ -1078,7 +1073,7 @@
                       <span class="live-logo-badge is-sm" style="background:${c.logoAccent};">${escapeHtml(c.logoCode)}</span>
                       <div style="min-width:0;flex:1;">
                         <div class="od-truncate" style="font-weight:600;">${escapeHtml(c.name)}</div>
-                        ${c.epgNow ? `<div class="od-truncate" style="font-size:11px;opacity:0.68;">${escapeHtml(c.epgNow.title)}</div>` : ""}
+                        ${c.epgNow ? `<div class="od-truncate" style="font-size:21px;opacity:0.68;">${escapeHtml(c.epgNow.title)}</div>` : ""}
                       </div>
                     </div>
                   </button>
@@ -1094,7 +1089,7 @@
       state.liveDrawer === "right"
         ? `
           <aside class="live-drawer-right" aria-label="直播设置抽屉">
-            <div style="font-size:17px;font-weight:700;color:#FFF;">直播设置（5 组）</div>
+            <div style="font-size:27px;font-weight:700;color:#FFF;">直播设置（5 组）</div>
 
             <div class="live-setting-group">
               <div class="live-setting-label">1. 线路选择（左右键亦可切换）</div>
@@ -1181,8 +1176,8 @@
       <div class="view-player">
         <div class="live-broadcast-bg">
           <div class="live-signal-badge"><span class="live-dot"></span>正在直播 · ${escapeHtml(ch.num)} ${escapeHtml(ch.name)}</div>
-          <div style="font-size:15px;color:var(--tv-text-secondary);">${escapeHtml(lineName)} · 画面比例 ${escapeHtml(state.liveScale)} · 内核 ${escapeHtml(chKernel)}</div>
-          <div style="font-size:12px;color:var(--tv-text-muted);">节目单示例 · ${escapeHtml(ch.epgNow.timeRange)} ${escapeHtml(ch.epgNow.title)}<br>接下来 · ${escapeHtml(ch.epgNext.title)}</div>
+          <div style="font-size:25px;color:var(--tv-text-secondary);">${escapeHtml(lineName)} · 画面比例 ${escapeHtml(state.liveScale)} · 内核 ${escapeHtml(chKernel)}</div>
+          <div style="font-size:22px;color:var(--tv-text-muted);">节目单示例 · ${escapeHtml(ch.epgNow.timeRange)} ${escapeHtml(ch.epgNow.title)}<br>接下来 · ${escapeHtml(ch.epgNext.title)}</div>
         </div>
 
         ${
@@ -1191,16 +1186,16 @@
               <div class="live-info-bar">
                 <span class="live-logo-badge" style="background:${ch.logoAccent}">${escapeHtml(ch.logoCode)}</span>
                 <div>
-                  <div style="font-size:17px;font-weight:700;color:#FFF;">${escapeHtml(ch.num)} ${escapeHtml(ch.name)}</div>
-                  <div style="font-size:12px;color:var(--tv-text-muted);">${escapeHtml(lineName)} (${state.liveLineIdx + 1}/${ch.lines.length})</div>
+                  <div style="font-size:27px;font-weight:700;color:#FFF;">${escapeHtml(ch.num)} ${escapeHtml(ch.name)}</div>
+                  <div style="font-size:22px;color:var(--tv-text-muted);">${escapeHtml(lineName)} (${state.liveLineIdx + 1}/${ch.lines.length})</div>
                 </div>
                 ${
                   ch.epgNow
                     ? `
                       <div class="live-epg-block">
-                        <div class="od-truncate" style="font-size:13px;font-weight:600;color:#EAF2FF;">正在播出：${escapeHtml(ch.epgNow.title)}</div>
+                        <div class="od-truncate" style="font-size:23px;font-weight:600;color:#EAF2FF;">正在播出：${escapeHtml(ch.epgNow.title)}</div>
                         <div class="live-epg-progress"><div style="width:${ch.epgNow.progressPct || 40}%;"></div></div>
-                        <div class="od-truncate" style="font-size:11px;color:var(--tv-text-muted);">${escapeHtml(ch.epgNow.timeRange)} ｜ 即将：${escapeHtml(ch.epgNext ? ch.epgNext.title : "—")}</div>
+                        <div class="od-truncate" style="font-size:21px;color:var(--tv-text-muted);">${escapeHtml(ch.epgNow.timeRange)} ｜ 即将：${escapeHtml(ch.epgNext ? ch.epgNext.title : "—")}</div>
                       </div>
                     `
                     : ""
@@ -1304,7 +1299,7 @@
                   data-action="open-vod"
                   data-vod-id="${escapeHtml(v.id)}"
                 >
-                  <div class="od-truncate" style="font-size:15px;font-weight:600;">${escapeHtml(v.vod_name)}</div>
+                  <div class="od-truncate" style="font-size:25px;font-weight:600;">${escapeHtml(v.vod_name)}</div>
                   <div class="od-row" style="--od-gap:8px;flex-shrink:0;">
                     <span class="filter-tag">${escapeHtml(v.resultSite)}</span>
                     <span class="hero-remark-pill">${escapeHtml(v.vod_remarks)}</span>
@@ -1384,11 +1379,11 @@
 
           <!-- Column 2: Hot Keywords / Real-time Suggestions (NO Search History) -->
           <section class="glass-panel" aria-label="热门搜索与联想词">
-            <div style="font-size:14px;font-weight:600;color:#FFF;">${q ? "实时联想词" : "热门搜索"}</div>
+            <div style="font-size:24px;font-weight:600;color:#FFF;">${q ? "实时联想词" : "热门搜索"}</div>
             <div class="suggest-list">
               ${
                 suggestions.length === 0
-                  ? `<div style="font-size:13px;color:var(--tv-text-muted);padding:12px 4px;">无匹配联想词，可直接点击「搜索」</div>`
+                  ? `<div style="font-size:23px;color:var(--tv-text-muted);padding:12px 4px;">无匹配联想词，可直接点击「搜索」</div>`
                   : suggestions
                       .map(
                         (word, idx) => `
@@ -1413,10 +1408,10 @@
           <!-- Column 3: Cross-Source Results -->
           <section class="glass-panel" aria-label="跨源搜索结果">
             <div class="od-row" style="justify-content:space-between;">
-              <span style="font-size:14px;font-weight:600;color:#FFF;">
+              <span style="font-size:24px;font-weight:600;color:#FFF;">
                 ${activeQ ? `“${escapeHtml(activeQ)}” 跨源结果 (${results.length})` : "推荐片源预览"}
               </span>
-              <span style="font-size:12px;color:var(--tv-text-muted);">并发检索 ${DATA.sources.length} 个已启用数据源</span>
+              <span style="font-size:22px;color:var(--tv-text-muted);">并发检索 ${DATA.sources.length} 个已启用数据源</span>
             </div>
             <div class="search-results-scroll">
               ${resultsBody}
@@ -1560,14 +1555,14 @@
         <section class="glass-panel push-card-layout" style="padding:34px 40px;">
           <div style="text-align:center;">
             <div class="qr-box">${buildQrSvg(DATA.lanUrl)}</div>
-            <div style="margin-top:14px;font-size:13px;color:var(--tv-text-muted);">手机与电视保持同一局域网扫码</div>
+            <div style="margin-top:14px;font-size:23px;color:var(--tv-text-muted);">手机与电视保持同一局域网扫码</div>
           </div>
           <div class="od-stack" style="--od-gap:16px;">
-            <div style="font-size:22px;font-weight:700;color:#FFF;">通过手机或电脑推送链接</div>
-            <div style="font-size:14px;line-height:1.65;color:var(--tv-text-secondary);">
+            <div style="font-size:32px;font-weight:700;color:#FFF;">通过手机或电脑推送链接</div>
+            <div style="font-size:24px;line-height:1.65;color:var(--tv-text-secondary);">
               在手机或电脑浏览器中打开以下地址，可直接向 TVBoxOS_O 推送直链播放地址或 JSON 配置接口：
             </div>
-            <div style="padding:13px 16px;border-radius:12px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.16);font-family:var(--font-mono);font-size:18px;color:#8FC0FF;">
+            <div style="padding:13px 16px;border-radius:12px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.16);font-family:var(--font-mono);font-size:28px;color:#8FC0FF;">
               ${escapeHtml(DATA.lanUrl)}
             </div>
             <div class="od-row" style="--od-gap:12px;margin-top:6px;">
@@ -1691,6 +1686,7 @@
   function renderModal() {
     if (!state.modal) return "";
     const m = state.modal;
+    if (m.type === "top-source") return "";
 
     if (m.type === "filter") {
       const catId = state.activeCategory;
@@ -1710,7 +1706,7 @@
               .map(
                 ([dim, opts]) => `
                 <div class="od-stack" style="--od-gap:8px;">
-                  <div style="font-size:13px;color:var(--tv-text-muted);font-weight:600;">${escapeHtml(dim)}</div>
+                  <div style="font-size:23px;color:var(--tv-text-muted);font-weight:600;">${escapeHtml(dim)}</div>
                   <div class="od-cluster" style="--od-gap:8px;">
                     ${opts
                       .map(
@@ -1766,7 +1762,7 @@
                   >
                     <div>
                       <div style="font-weight:600;">${escapeHtml(vod.vod_name)}</div>
-                      <div style="font-size:12px;opacity:0.75;">${escapeHtml(item.site)}</div>
+                      <div style="font-size:22px;opacity:0.75;">${escapeHtml(item.site)}</div>
                     </div>
                     <span class="hero-remark-pill">${escapeHtml(item.remark)}</span>
                   </button>
@@ -1788,10 +1784,10 @@
               <h2 class="modal-title">输入分组密码</h2>
               <button type="button" class="tv-btn" data-focusable="true" data-focus-id="modal-close" data-focus-label="取消" data-action="close-modal">取消</button>
             </div>
-            <div style="font-size:13px;color:var(--tv-text-secondary);">
+            <div style="font-size:23px;color:var(--tv-text-secondary);">
               分组「${escapeHtml(m.groupName)}」受密码保护（示例密码：<strong style="color:#FFF;">1234</strong>）
             </div>
-            <div class="search-input-box" style="justify-content:center;letter-spacing:0.4em;font-size:24px;">
+            <div class="search-input-box" style="justify-content:center;letter-spacing:0.4em;font-size:34px;">
               ${entered ? "•".repeat(entered.length) : `<span class="search-input-placeholder" style="letter-spacing:normal;">请输入 4 位数字密码</span>`}
             </div>
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
@@ -1829,8 +1825,8 @@
             <div class="od-row" style="--od-gap:24px;">
               <div class="qr-box" style="width:180px;height:180px;margin:0;flex-shrink:0;">${buildQrSvg(remoteUrl)}</div>
               <div class="od-stack" style="--od-gap:10px;">
-                <div style="font-size:15px;font-weight:600;color:#FFF;">扫码输入片名推送到电视</div>
-                <div style="font-size:13px;color:var(--tv-text-secondary);line-height:1.5;">
+                <div style="font-size:25px;font-weight:600;color:#FFF;">扫码输入片名推送到电视</div>
+                <div style="font-size:23px;color:var(--tv-text-secondary);line-height:1.5;">
                   接口地址：<code style="font-family:var(--font-mono);color:#8FC0FF;">${escapeHtml(remoteUrl)}</code>
                 </div>
                 <button type="button" class="tv-btn is-primary" data-focusable="true" data-focus-id="sim-remote-push" data-focus-label="模拟手机推送关键词" data-action="simulate-remote-search">
@@ -1901,8 +1897,8 @@
                         <div class="od-row" style="--od-gap:8px;">
                           <button type="button" class="modal-option-btn od-fill ${h.url === state.settings.apiUrl ? "is-active" : ""}" data-focusable="true" data-focus-id="apih-use-${i}" data-focus-label="使用配置：${h.url}" data-action="api-use-history" data-idx="${i}">
                             <div style="min-width:0;">
-                              <div class="od-truncate" style="font-family:var(--font-mono);font-size:13px;">${escapeHtml(h.url)}</div>
-                              <div style="font-size:11px;opacity:0.7;">${escapeHtml(h.note)}</div>
+                              <div class="od-truncate" style="font-family:var(--font-mono);font-size:23px;">${escapeHtml(h.url)}</div>
+                              <div style="font-size:21px;opacity:0.7;">${escapeHtml(h.note)}</div>
                             </div>
                             ${h.url === state.settings.apiUrl ? ICONS.check : ""}
                           </button>
@@ -1917,7 +1913,7 @@
                   <div class="od-row" style="--od-gap:22px;align-items:flex-start;">
                     <div class="qr-box" style="width:168px;height:168px;margin:0;flex-shrink:0;">${buildQrSvg(DATA.lanUrl)}</div>
                     <div class="od-stack od-fill" style="--od-gap:12px;">
-                      <div style="font-size:13px;color:var(--tv-text-secondary);">支持 <code style="color:#8FC0FF;">http://</code> 与 <code style="color:#8FC0FF;">clan://</code> 接口；或手机扫码打开 <code style="color:#8FC0FF;">${escapeHtml(DATA.lanUrl)}</code> 推送</div>
+                      <div style="font-size:23px;color:var(--tv-text-secondary);">支持 <code style="color:#8FC0FF;">http://</code> 与 <code style="color:#8FC0FF;">clan://</code> 接口；或手机扫码打开 <code style="color:#8FC0FF;">${escapeHtml(DATA.lanUrl)}</code> 推送</div>
                       <input id="apiUrlInput" class="modal-input" type="text" value="${escapeHtml(state.settings.apiUrl)}" aria-label="配置接口地址" />
                       <div class="od-row">
                         <button type="button" class="tv-btn is-primary" data-focusable="true" data-focus-id="api-save-btn" data-focus-label="保存配置地址" data-action="api-save">确定应用</button>
@@ -1942,7 +1938,7 @@
                 <button type="button" class="tv-btn" data-focusable="true" data-focus-id="modal-close" data-focus-label="关闭" data-action="close-modal">关闭</button>
               </div>
             </div>
-            <div style="font-size:13px;color:var(--tv-text-secondary);">
+            <div style="font-size:23px;color:var(--tv-text-secondary);">
               备份位置：应用私有 <code style="font-family:var(--font-mono);color:#8FC0FF;">no_backup/tvbox_backup</code>（无需外部存储权限）
             </div>
             <div class="od-stack" style="--od-gap:8px;">
@@ -1952,7 +1948,7 @@
                   <button type="button" class="modal-option-btn" data-focusable="true" data-focus-id="bk-item-${i}" data-focus-label="还原备份：${bk.name}" data-action="backup-restore" data-idx="${i}">
                     <div>
                       <div style="font-family:var(--font-mono);font-weight:600;">${escapeHtml(bk.name)}</div>
-                      <div style="font-size:12px;opacity:0.7;">${escapeHtml(bk.detail)}</div>
+                      <div style="font-size:22px;opacity:0.7;">${escapeHtml(bk.detail)}</div>
                     </div>
                     <span class="filter-tag">点击还原</span>
                   </button>
@@ -1973,7 +1969,7 @@
               <h2 class="modal-title">关于 TVBoxOS_O</h2>
               <button type="button" class="tv-btn" data-focusable="true" data-focus-id="modal-close" data-focus-label="关闭" data-action="close-modal">关闭</button>
             </div>
-            <div class="od-stack" style="--od-gap:8px;font-size:14px;color:var(--tv-text-secondary);line-height:1.6;">
+            <div class="od-stack" style="--od-gap:8px;font-size:24px;color:var(--tv-text-secondary);line-height:1.6;">
               <div><strong style="color:#FFF;">架构底座：</strong>纯 arm64-v8a · minSdk 33 / targetSdk 36</div>
               <div><strong style="color:#FFF;">界面技术：</strong>Jetpack Compose for TV 1.1.0 + Haze 2.2.0 + Coil 3.6.3</div>
               <div><strong style="color:#FFF;">媒体内核：</strong>AndroidX Media3 1.11.1 + 系统 / 外部播放器</div>
@@ -2066,7 +2062,7 @@
 
   function getActiveFocusScope() {
     const modal = elStage.querySelector(".tv-modal");
-    return modal || elStage;
+    return modal || elStage.querySelector(".source-menu") || elStage;
   }
 
   function getFocusables() {
@@ -2437,14 +2433,13 @@
         render();
         break;
 
-      case "cycle-home-recommend": {
-        const modes = ["豆瓣热播", "站点推荐", "观看历史"];
-        const next = modes[(modes.indexOf(state.settings.homeRecommend) + 1) % modes.length];
+      case "select-home-recommend": {
+        const next = el.dataset.mode;
         state.settings.homeRecommend = next;
         state.homeShelfRow = 0;
         const first = getHomeListItems()[0];
         if (first) state.homeFocusedVodId = first.id;
-        showToast(`首页推荐已切换为：${next}`);
+        showToast(`已切换至${next}`);
         render();
         break;
       }
@@ -2890,6 +2885,12 @@
         render();
         break;
       }
+      case "open-source-menu":
+        if (state.modal?.type === "top-source") { handleBack(); break; }
+        state.modal = { type: "top-source", returnFocusId: "top-source" };
+        state.currentFocusId = "source-option-" + Math.max(0, DATA.sources.indexOf(state.settings.homeSource));
+        render();
+        break;
       case "apply-setting-select": {
         state.settings[el.dataset.key] = el.dataset.val;
         const ret = state.modal ? state.modal.returnFocusId : state.currentFocusId;
@@ -2966,6 +2967,7 @@
      ========================================================================== */
   elStage.addEventListener("click", (e) => {
     const target = e.target.closest('[data-focusable="true"]');
+    if (state.modal?.type === "top-source" && !e.target.closest(".source-picker")) { handleBack(); return; }
     if (!target) return;
     applyFocus(target.dataset.focusId);
     activateElement(target);

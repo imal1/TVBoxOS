@@ -2,6 +2,7 @@ package com.github.tvbox.osc.ui.compose.data
 
 import android.app.Activity
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.api.SiteRuntime
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.bean.VodInfo
@@ -9,7 +10,6 @@ import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.data.RoomAccess
 import com.github.tvbox.osc.event.RefreshEvent
-import com.github.tvbox.osc.ui.compose.category.CategoryRequestSpec
 import com.github.tvbox.osc.ui.compose.detail.DetailHistorySnapshot
 import com.github.tvbox.osc.ui.compose.detail.DetailLineItem
 import com.github.tvbox.osc.ui.compose.detail.DetailPayload
@@ -22,7 +22,6 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.PlayerType
 import com.google.gson.Gson
 import com.google.gson.JsonArray
-import com.lzy.okgo.OkGo
 import com.orhanobut.hawk.Hawk
 import java.io.IOException
 import java.net.URLEncoder
@@ -31,18 +30,10 @@ import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
-import okhttp3.Response
 import org.greenrobot.eventbus.EventBus
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 sealed interface ApiConfigLoadOutcome {
     data object EmptyConfig : ApiConfigLoadOutcome
@@ -182,7 +173,7 @@ object TvRepository {
             all.remove(home)
             all.add(0, home)
         }
-        return all.filter { (it.type == 0 || it.type == 1) && it.isSearchable && it.isQuickSearch }
+        return all.filter { SiteRuntime.supports(it) && it.isSearchable && it.isQuickSearch && !it.api.isNullOrBlank() }
     }
 
     suspend fun loadApiConfig(activity: Activity, useCache: Boolean): ApiConfigLoadOutcome =
@@ -219,11 +210,8 @@ object TvRepository {
         runCatching {
             val source = ApiConfig.get().getSource(sourceKey)
                 ?: throw IOException("未找到数据源：$sourceKey")
-            if (source.type != 0 && source.type != 1) {
-                throw IOException("当前仅支持标准 XML/JSON 数据源")
-            }
             val configVersion = ApiConfig.get().activeConfigVersion
-            val body = httpGet(source.api, emptyMap())
+            val body = SiteRuntime.home(source)
             val parsed = TvSourceParser.parseSort(
                 sourceType = source.type,
                 raw = body,
@@ -237,13 +225,16 @@ object TvRepository {
 
             val recCards = if (!includeSiteRecommend) {
                 emptyList()
-            } else if (parsed.homeVodIds.isNotEmpty()) {
-                val detailParams = LinkedHashMap<String, String>().apply {
-                    put("ac", if (source.type == 0) "videolist" else "detail")
-                    put("ids", parsed.homeVodIds.joinToString(","))
+            } else if (source.type == 3 || source.type == 4) {
+                parsed.inlineHomeCards.ifEmpty {
+                    val recommendation = SiteRuntime.recommend(source)
+                    if (recommendation.isBlank()) emptyList() else TvSourceParser.parseVideoList(
+                        source.type, recommendation, source.key, source.name.orEmpty(),
+                    )?.cards ?: throw IOException("解析站点推荐失败")
                 }
+            } else if (parsed.homeVodIds.isNotEmpty()) {
                 val detailCards = runCatching {
-                    val detailRaw = httpGet(source.api, detailParams)
+                    val detailRaw = SiteRuntime.detail(source, parsed.homeVodIds.joinToString(","))
                     TvSourceParser.parseVideoList(
                         sourceType = source.type,
                         raw = detailRaw,
@@ -319,16 +310,7 @@ object TvRepository {
         runCatching {
             val source = ApiConfig.get().getSource(sourceKey)
                 ?: throw IOException("未找到数据源：$sourceKey")
-            if (source.type != 0 && source.type != 1) {
-                throw IOException("当前仅支持标准 XML/JSON 数据源")
-            }
-            val params = CategoryRequestSpec.buildQueryParams(
-                sourceType = source.type,
-                typeId = typeId,
-                page = page,
-                filterSelect = filterSelect,
-            )
-            val body = httpGet(source.api, params)
+            val body = SiteRuntime.category(source, typeId, page, filterSelect)
             TvSourceParser.parseVideoList(
                 sourceType = source.type,
                 raw = body,
@@ -345,14 +327,7 @@ object TvRepository {
         runCatching {
             val source = ApiConfig.get().getSource(sourceKey)
                 ?: throw IOException("未找到数据源：$sourceKey")
-            if (source.type != 0 && source.type != 1) {
-                throw IOException("当前仅支持标准 XML/JSON 数据源")
-            }
-            val params = LinkedHashMap<String, String>().apply {
-                put("ac", if (source.type == 0) "videolist" else "detail")
-                put("ids", vodId)
-            }
-            val body = httpGet(source.api, params)
+            val body = SiteRuntime.detail(source, vodId)
             val parsed = TvSourceParser.parseVideoList(
                 sourceType = source.type,
                 raw = body,
@@ -461,14 +436,7 @@ object TvRepository {
         runCatching {
             val source = ApiConfig.get().getSource(sourceKey)
                 ?: throw IOException("未找到数据源：$sourceKey")
-            if (source.type != 0 && source.type != 1) return@runCatching emptyList()
-            val params = LinkedHashMap<String, String>().apply {
-                put("wd", keyword)
-                if (source.type == 1) {
-                    put("ac", "detail")
-                }
-            }
-            val body = httpGet(source.api, params)
+            val body = SiteRuntime.search(source, keyword, quick = true)
             val parsed = TvSourceParser.parseVideoList(
                 sourceType = source.type,
                 raw = body,
@@ -481,48 +449,6 @@ object TvRepository {
         }
     }
 
-    internal suspend fun httpGet(baseUrl: String, params: Map<String, String>): String {
-        val parsedUrl = baseUrl.toHttpUrlOrNull()
-            ?: throw IOException("无效接口地址：$baseUrl")
-        val urlBuilder = parsedUrl.newBuilder()
-        for ((k, v) in params) {
-            urlBuilder.addQueryParameter(k, v)
-        }
-        val request = Request.Builder()
-            .url(urlBuilder.build())
-            .get()
-            .build()
-        val call = OkGo.getInstance().okHttpClient.newCall(request)
-        return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation {
-                runCatching { call.cancel() }
-            }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(e)
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { resp ->
-                        if (!resp.isSuccessful) {
-                            if (cont.isActive) {
-                                cont.resumeWithException(IOException("HTTP ${resp.code}"))
-                            }
-                            return
-                        }
-                        val bodyStr = runCatching { resp.body?.string() }.getOrNull()
-                        if (bodyStr == null) {
-                            if (cont.isActive) {
-                                cont.resumeWithException(IOException("空响应内容"))
-                            }
-                        } else if (cont.isActive) {
-                            cont.resume(bodyStr)
-                        }
-                    }
-                }
-            })
-        }
-    }
+    internal suspend fun httpGet(baseUrl: String, params: Map<String, String>): String =
+        SiteRuntime.httpGet(baseUrl, params)
 }

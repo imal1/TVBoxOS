@@ -19,6 +19,7 @@ import androidx.annotation.Nullable;
 import androidx.compose.ui.platform.ComposeView;
 
 import com.github.tvbox.osc.api.ApiConfig;
+import com.github.tvbox.osc.api.ExternalLiveLoader;
 import com.github.tvbox.osc.bean.LiveChannelGroup;
 import com.github.tvbox.osc.bean.LiveChannelItem;
 import com.github.tvbox.osc.bean.LivePlayerManager;
@@ -44,6 +45,7 @@ import com.orhanobut.hawk.Hawk;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -56,10 +58,10 @@ import xyz.doikki.videoplayer.player.VideoView;
  * pure solid-scrim Compose dual drawers & password modal on top (ZERO Haze blur, NO fake EPG/logos).
  */
 public class LivePlayActivity extends ComponentActivity {
-    private final Object proxyTag = new Object();
+    private final Object liveLoadTag = new Object();
     private int loadGeneration;
     private boolean foreground;
-    private boolean initialLoad = true;
+    private long loadConfigVersion = -1L;
     private Runnable pendingLoad;
     private Runnable pendingEngineEvent;
     private static final long TICK_INTERVAL_MS = 500L;
@@ -78,6 +80,7 @@ public class LivePlayActivity extends ComponentActivity {
         @Override
         public void run() {
             if (!foreground || isFinishing() || isDestroyed()) return;
+            if (loadConfigVersion != ApiConfig.get().getActiveConfigVersion()) loadLiveChannels();
             long now = SystemClock.elapsedRealtime();
             tickCounter++;
             if (tickCounter % 2 == 0) {
@@ -348,31 +351,56 @@ public class LivePlayActivity extends ComponentActivity {
     }
 
     private void loadLiveChannels() {
+        long version = ApiConfig.get().getActiveConfigVersion();
+        if (loadGeneration > 0 && version != loadConfigVersion) {
+            LivePreferencesSnapshot preferences = mStateMachine.getState().getPreferences();
+            mStateMachine = new LivePlayerStateMachine();
+            mStateMachine.updatePreferences(preferences);
+            if (mBridgeController != null) replaceEngine(mStateMachine.getSessionId());
+        }
+        loadConfigVersion = version;
         loadGeneration++;
         pendingLoad = null;
-        OkGo.getInstance().cancelTag(proxyTag);
+        OkGo.getInstance().cancelTag(liveLoadTag);
         mStateMachine.setLoading("正在加载直播频道...");
         renderOverlay();
 
         List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-        if (list == null || list.isEmpty()) {
-            mStateMachine.onChannelsLoaded(new ArrayList<>(), "", SystemClock.elapsedRealtime());
-            renderOverlay();
-            return;
-        }
-
-        if (list.size() == 1 && list.get(0).getGroupName() != null
+        if (list != null && list.size() == 1 && list.get(0).getGroupName() != null
                 && list.get(0).getGroupName().startsWith("http://127.0.0.1")) {
             loadProxyLives(list.get(0).getGroupName());
         } else {
-            applyLoadedGroups(list);
+            loadExternalLives(list, null);
         }
+    }
+
+    private void loadExternalLives(List<LiveChannelGroup> configured, @Nullable String proxyError) {
+        List<String> urls = ApiConfig.get().getExternalLiveUrls();
+        if (urls.isEmpty()) {
+            if (proxyError != null) showLoadError(proxyError); else applyLoadedGroups(configured);
+            return;
+        }
+        final int generation = loadGeneration;
+        List<LiveChannelGroup> groups = configured == null ? new ArrayList<>() : new ArrayList<>(configured);
+        ExternalLiveLoader.load(urls, liveLoadTag, external -> acceptLoad(generation, () -> {
+            groups.addAll(external);
+            if (external.isEmpty() && groups.stream().noneMatch(g -> g.getLiveChannels() != null && !g.getLiveChannels().isEmpty())) {
+                showLoadError("未能读取可用的直播频道，请检查播放列表后重试");
+            } else {
+                applyLoadedGroups(groups);
+            }
+        }));
+    }
+
+    private void showLoadError(String message) {
+        mStateMachine.setLoadError(message);
+        renderOverlay();
     }
 
     private void loadProxyLives(String url) {
         final int generation = loadGeneration;
         OkGo.<String>get(url)
-                .tag(proxyTag)
+                .tag(liveLoadTag)
                 .execute(new AbsCallback<String>() {
                     @Override
                     public String convertResponse(okhttp3.Response response) throws Throwable {
@@ -388,20 +416,17 @@ public class LivePlayActivity extends ComponentActivity {
                             try {
                                 JsonArray lives = new Gson().fromJson(response.body(), JsonArray.class);
                                 ApiConfig.get().loadLives(lives);
-                                applyLoadedGroups(ApiConfig.get().getChannelGroupList());
+                                loadExternalLives(ApiConfig.get().getChannelGroupList(), null);
                             } catch (RuntimeException error) {
-                                mStateMachine.setLoadError("解析直播频道失败：" + error.getMessage());
-                                renderOverlay();
+                                loadExternalLives(Collections.emptyList(), "解析直播频道失败：" + error.getMessage());
                             }
                         });
                     }
 
                     @Override
                     public void onError(Response<String> response) {
-                        acceptLoad(generation, () -> {
-                            mStateMachine.setLoadError("加载直播频道列表失败，请检查网络连接");
-                            renderOverlay();
-                        });
+                        acceptLoad(generation, () -> loadExternalLives(Collections.emptyList(),
+                                "加载直播频道列表失败，请检查网络连接"));
                     }
                 });
     }
@@ -409,12 +434,17 @@ public class LivePlayActivity extends ComponentActivity {
     private void acceptLoad(int generation, Runnable apply) {
         mHandler.post(() -> {
             if (generation != loadGeneration || isFinishing() || isDestroyed()) return;
+            if (loadConfigVersion != ApiConfig.get().getActiveConfigVersion()) {
+                if (foreground) loadLiveChannels();
+                return;
+            }
             if (foreground) apply.run(); else pendingLoad = apply;
         });
     }
 
     private void applyLoadedGroups(@Nullable List<LiveChannelGroup> rawGroups) {
         List<LiveGroupModel> models = new ArrayList<>();
+        int channelNum = 0;
         if (rawGroups != null) {
             for (int gIdx = 0; gIdx < rawGroups.size(); gIdx++) {
                 LiveChannelGroup grp = rawGroups.get(gIdx);
@@ -432,7 +462,7 @@ public class LivePlayActivity extends ComponentActivity {
                         chModels.add(new LiveChannelModel(
                                 gIdx,
                                 cIdx,
-                                ch.getChannelNum(),
+                                ++channelNum,
                                 ch.getChannelName() != null ? ch.getChannelName() : "",
                                 names,
                                 urls
@@ -607,8 +637,7 @@ public class LivePlayActivity extends ComponentActivity {
         if (mStateMachine == null) return;
         foreground = true;
         mStateMachine.resumeConnectionDeadline(SystemClock.elapsedRealtime());
-        if (initialLoad) {
-            initialLoad = false;
+        if (loadConfigVersion != ApiConfig.get().getActiveConfigVersion()) {
             loadLiveChannels();
         } else if (pendingLoad != null) {
             Runnable apply = pendingLoad;
@@ -647,7 +676,7 @@ public class LivePlayActivity extends ComponentActivity {
         loadGeneration++;
         pendingLoad = null;
         pendingEngineEvent = null;
-        OkGo.getInstance().cancelTag(proxyTag);
+        OkGo.getInstance().cancelTag(liveLoadTag);
         mHandler.removeCallbacksAndMessages(null);
         if (mVideoView != null) {
             mVideoView.release();

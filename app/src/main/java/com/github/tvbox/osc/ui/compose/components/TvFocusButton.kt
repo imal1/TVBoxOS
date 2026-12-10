@@ -19,7 +19,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
@@ -44,6 +46,9 @@ fun TvFocusButton(
     selected: Boolean = false,
     enabled: Boolean = true,
     variant: TvButtonVariant = TvButtonVariant.Default,
+    fontSize: TextUnit = TvTokens.Type.Button,
+    underlineSelected: Boolean = false,
+    trailingLabel: String? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -110,13 +115,18 @@ fun TvFocusButton(
         }
         Text(
             text = text,
+            modifier = if (trailingLabel != null || (selected && !underlineSelected)) Modifier.weight(1f, fill = false) else Modifier,
             color = contentColor,
-            fontSize = TvTokens.Type.Button,
+            fontSize = fontSize,
+            textDecoration = if (selected && underlineSelected) TextDecoration.Underline else null,
             fontWeight = if (isFocused || selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (selected) {
+        if (trailingLabel != null) {
+            Text(text = trailingLabel, color = contentColor, fontSize = fontSize, maxLines = 1)
+        }
+        if (selected && !underlineSelected) {
             TvIcon(
                 kind = TvIconKind.Check,
                 tint = if (isFocused) Color(0xFF1A62CC) else TvTokens.Colors.AccentBlue,

@@ -7,7 +7,7 @@
     "horizontal": 48,
     "vertical": 27
   },
-  "homeShelfColumns": 7,
+  "homeShelfColumns": 5,
   "cssTokens": {
     ":root": {
       "studio-bg": "#050608",
@@ -71,5 +71,15 @@
       "glass-panel-blur": "0px",
       "glass-pill-bg": "rgba(28, 34, 48, 0.92)"
     }
+  },
+  "prototypeFontSizePx": {
+    "base": 24,
+    "search": 27,
+    "categoryTab": 27,
+    "source": 23,
+    "recommendationTab": 22,
+    "title": 40,
+    "synopsis": 24,
+    "posterTitle": 24
   }
 }

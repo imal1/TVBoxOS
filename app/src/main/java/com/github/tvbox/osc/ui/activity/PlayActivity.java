@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.ComposeView;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.github.tvbox.osc.api.AggregateParser;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
@@ -79,7 +80,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -130,6 +130,8 @@ public class PlayActivity extends ComponentActivity {
     private String playSubtitle;
     private String progressKey;
     private String webUrl;
+    private String parseFlag;
+    private HashMap<String, String> webHeaders;
 
     private WebView mSysWebView;
     private final Object parseTag = new Object();
@@ -657,24 +659,10 @@ public class PlayActivity extends ComponentActivity {
                         String playUrl = info.optString("playUrl", "");
                         String flag = info.optString("flag");
                         String url = info.getString("url");
-                        HashMap<String, String> headers = null;
-                        if (info.has("header")) {
-                            try {
-                                JSONObject hds = new JSONObject(info.getString("header"));
-                                Iterator<String> keys = hds.keys();
-                                while (keys.hasNext()) {
-                                    String key = keys.next();
-                                    if (headers == null) {
-                                        headers = new HashMap<>();
-                                    }
-                                    headers.put(key, hds.getString(key));
-                                }
-                            } catch (Throwable ignored) {
-                            }
-                        }
+                        HashMap<String, String> headers = AggregateParser.headers(info);
                         if (parse || jx) {
                             boolean userJxList = (playUrl.isEmpty() && ApiConfig.get().getVipParseFlags().contains(flag)) || jx;
-                            initParse(flag, userJxList, playUrl, url);
+                            initParse(flag, userJxList, playUrl, url, headers);
                         } else {
                             updateParseRow(false, null);
                             playUrl(result.token, playUrl + url, headers);
@@ -683,8 +671,23 @@ public class PlayActivity extends ComponentActivity {
                         errorWithRetry("获取播放信息错误", true);
                     }
                 } else {
-                    errorWithRetry("获取播放信息错误", true);
+                    String message = TextUtils.isEmpty(result.error) ? "获取播放信息错误" : "获取播放信息错误：" + result.error;
+                    errorWithRetry(message, sourceBean == null || (sourceBean.getType() != 3 && sourceBean.getType() != 4));
                 }
+            }
+        });
+        sourceViewModel.aggregateResult.observe(this, result -> {
+            if (result == null || !callbacks.accepts(result.token)) return;
+            if (result.info == null) {
+                setTip(TextUtils.isEmpty(result.error) ? "聚合解析失败" : "聚合解析失败：" + result.error, false, true);
+                return;
+            }
+            String url = result.info.optString("url");
+            HashMap<String, String> headers = AggregateParser.headers(result.info);
+            if (result.info.optInt("parse", 0) == 1) {
+                sniff(url, headers, result.token);
+            } else {
+                playUrl(result.token, url, headers);
             }
         });
     }
@@ -950,8 +953,10 @@ public class PlayActivity extends ComponentActivity {
         mStateMachine.setEpisodeChoices(synopsis, lines, mVodInfo.playFlag, mVodInfo.playIndex);
     }
 
-    private void initParse(String flag, boolean useParse, String playUrl, final String url) {
+    private void initParse(String flag, boolean useParse, String playUrl, String url, HashMap<String, String> headers) {
         webUrl = url;
+        parseFlag = flag;
+        webHeaders = !useParse && playUrl.isEmpty() ? headers : null;
         ParseBean parseBean = null;
         if (useParse) {
             parseBean = ApiConfig.get().getDefaultParse();
@@ -968,8 +973,7 @@ public class PlayActivity extends ComponentActivity {
                         break;
                     }
                 }
-            }
-            if (parseBean == null) {
+            } else {
                 parseBean = new ParseBean();
                 parseBean.setType(0);
                 parseBean.setUrl(playUrl);
@@ -979,31 +983,8 @@ public class PlayActivity extends ComponentActivity {
         doParse(parseBean);
     }
 
-    private JSONObject jsonParse(String input, String json) throws JSONException {
-        JSONObject jsonPlayData = new JSONObject(json);
-        String url = jsonPlayData.getString("url");
-        if (url.startsWith("//")) {
-            url = "https:" + url;
-        }
-        if (!url.startsWith("http")) {
-            return null;
-        }
-        JSONObject headers = new JSONObject();
-        String ua = jsonPlayData.optString("user-agent", "");
-        if (ua.trim().length() > 0) {
-            headers.put("User-Agent", " " + ua);
-        }
-        String referer = jsonPlayData.optString("referer", "");
-        if (referer.trim().length() > 0) {
-            headers.put("Referer", " " + referer);
-        }
-        JSONObject taskResult = new JSONObject();
-        taskResult.put("header", headers);
-        taskResult.put("url", url);
-        return taskResult;
-    }
-
     private void stopParse() {
+        if (sourceViewModel != null) sourceViewModel.cancelRequest();
         mHandler.removeMessages(MSG_SNIFF_TIMEOUT);
         if (mSysWebView != null) {
             WebView old = mSysWebView;
@@ -1023,28 +1004,20 @@ public class PlayActivity extends ComponentActivity {
             errorWithRetry("无可用解析接口", false);
             return;
         }
+        if (!android.text.TextUtils.isEmpty(pb.getName()) && android.text.TextUtils.isEmpty(pb.getUrl())) {
+            errorWithRetry("此解析线路未配置接口地址", false);
+            return;
+        }
         if (pb.getType() == 0) {
-            setTip("正在嗅探播放地址", true, false);
-            mHandler.removeMessages(MSG_SNIFF_TIMEOUT);
-            mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SNIFF_TIMEOUT, request), 20_000L);
-            loadWebView(pb.getUrl() + input, request);
+            sniff(pb.getUrl() + input, webHeaders, request);
         } else if (pb.getType() == 1) {
             setTip("正在解析播放地址", true, false);
             HttpHeaders reqHeaders = new HttpHeaders();
             try {
-                JSONObject jsonObject = new JSONObject(pb.getExt());
-                if (jsonObject.has("header")) {
-                    JSONObject headerJson = jsonObject.optJSONObject("header");
-                    if (headerJson != null) {
-                        Iterator<String> keys = headerJson.keys();
-                        while (keys.hasNext()) {
-                            String key = keys.next();
-                            reqHeaders.put(key, headerJson.optString(key, ""));
-                        }
-                    }
+                if (!TextUtils.isEmpty(pb.getExt())) {
+                    AggregateParser.headers(new JSONObject(pb.getExt())).forEach(reqHeaders::put);
                 }
-            } catch (Throwable e) {
-                e.printStackTrace();
+            } catch (JSONException ignored) {
             }
             OkGo.<String>get(pb.getUrl() + input)
                     .tag(parseTag)
@@ -1064,27 +1037,13 @@ public class PlayActivity extends ComponentActivity {
                             if (!callbacks.accepts(request)) return; // OkGo delivers on the main thread.
                             String json = response.body();
                             try {
-                                JSONObject rs = jsonParse(input, json);
-                                if (rs == null) {
-                                    errorWithRetry("解析错误", false);
+                                JSONObject rs = AggregateParser.normalize(new JSONObject(json));
+                                String url = rs.getString("url");
+                                if (!isHttpUrl(url)) {
+                                    errorWithRetry("解析地址无效", false);
                                     return;
                                 }
-                                HashMap<String, String> headers = null;
-                                if (rs.has("header")) {
-                                    try {
-                                        JSONObject hds = rs.getJSONObject("header");
-                                        Iterator<String> keys = hds.keys();
-                                        while (keys.hasNext()) {
-                                            String key = keys.next();
-                                            if (headers == null) {
-                                                headers = new HashMap<>();
-                                            }
-                                            headers.put(key, hds.getString(key));
-                                        }
-                                    } catch (Throwable ignored) {
-                                    }
-                                }
-                                playUrl(request, rs.getString("url"), headers);
+                                playUrl(request, url, AggregateParser.headers(rs));
                             } catch (Throwable e) {
                                 e.printStackTrace();
                                 errorWithRetry("解析错误", false);
@@ -1097,13 +1056,37 @@ public class PlayActivity extends ComponentActivity {
                             callbacks.dispatch(request, () -> errorWithRetry("解析错误", false));
                         }
                     });
+        } else if (pb.getType() == 2 || pb.getType() == 3) {
+            setTip("正在解析播放地址", true, false);
+            sourceViewModel.getAggregate(sourceBean, pb, parseFlag, input, request);
+        } else {
+            setTip("不支持的解析类型：" + pb.getType(), false, true);
         }
     }
 
-    private void loadWebView(String url, VodPlaybackCallbacks.Token request) {
+    private static boolean isHttpUrl(String url) {
+        return url.startsWith("https://") || url.startsWith("http://");
+    }
+
+    private void sniff(String url, HashMap<String, String> headers, VodPlaybackCallbacks.Token request) {
+        if (!isHttpUrl(url)) {
+            setTip("嗅探地址无效", false, true);
+            return;
+        }
+        setTip("正在嗅探播放地址", true, false);
+        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SNIFF_TIMEOUT, request), 20_000L);
         mSysWebView = new MyWebView(this);
         configWebViewSys(mSysWebView, request);
-        mSysWebView.loadUrl(url);
+        if (headers == null || headers.isEmpty()) {
+            mSysWebView.loadUrl(url);
+            return;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if ("User-Agent".equalsIgnoreCase(entry.getKey())) {
+                mSysWebView.getSettings().setUserAgentString(entry.getValue());
+            }
+        }
+        mSysWebView.loadUrl(url, headers);
     }
 
     private boolean checkVideoFormat(String url) {

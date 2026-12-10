@@ -2,6 +2,7 @@ package com.github.tvbox.osc.ui.compose.data
 
 import android.content.Context
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.api.SiteRuntime
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.bean.VodInfo
@@ -64,7 +65,7 @@ object TvWave2Repository {
             all.remove(home)
             all.add(0, home)
         }
-        return all.filter { (it.type == 0 || it.type == 1) && it.isSearchable }
+        return all.filter { SiteRuntime.supports(it) && it.isSearchable && !it.api.isNullOrBlank() }
     }
 
     suspend fun fetchSearchHotWords(): List<String> = withContext(Dispatchers.IO) {
@@ -125,14 +126,7 @@ object TvWave2Repository {
         runCatching {
             val source = ApiConfig.get().getSource(sourceKey)
                 ?: throw IOException("未找到数据源：$sourceKey")
-            if (source.type != 0 && source.type != 1) return@runCatching emptyList()
-            val params = LinkedHashMap<String, String>().apply {
-                put("wd", keyword)
-                if (source.type == 1) {
-                    put("ac", "detail")
-                }
-            }
-            val body = TvRepository.httpGet(source.api, params)
+            val body = SiteRuntime.search(source, keyword, quick = false)
             val parsed = TvSourceParser.parseVideoList(
                 sourceType = source.type,
                 raw = body,
@@ -236,21 +230,21 @@ object TvWave2Repository {
 
     // -------- Settings & Backup/Restore (Module 6) --------
 
+    fun homeSourceChoices(): List<SettingChoice<String>> = ApiConfig.get().sourceBeanList.map { source ->
+        SettingChoice(
+            value = source.key,
+            label = source.name.orEmpty().ifBlank { source.key },
+            subtitle = source.api.orEmpty().ifBlank { SiteRuntime.MISSING_API },
+        )
+    }
+
     fun readSettingSnapshot(
         context: Context,
         materialState: TvMaterialState,
     ): SettingSnapshot {
         val homeSource = ApiConfig.get().homeSourceBean
-        val sources = ApiConfig.get().sourceBeanList.orEmpty()
-            .filter { it.type == 0 || it.type == 1 }
-            .map { sb ->
-                SettingChoice(
-                    value = sb.key.orEmpty(),
-                    label = sb.name.orEmpty().ifBlank { sb.key.orEmpty() },
-                    subtitle = sb.api,
-                )
-            }
-        val apiUrl = runCatching { Hawk.get(HawkConfig.API_URL, "") }.getOrDefault("")
+        val sources = homeSourceChoices()
+        val apiUrl = ApiConfig.getEffectiveApiUrl()
         val apiHistory: List<String> = runCatching {
             Hawk.get<ArrayList<String>>(HawkConfig.API_HISTORY, ArrayList()).distinct()
         }.getOrDefault(emptyList())

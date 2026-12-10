@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +38,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
@@ -73,6 +75,7 @@ fun TvPosterCard(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     deleteMode: Boolean = false,
+    maxPosterWidth: Dp = Dp.Unspecified,
     onFocused: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -118,10 +121,12 @@ fun TvPosterCard(
                 onClick = onClick,
             ),
         verticalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalAlignment = if (maxPosterWidth == Dp.Unspecified) Alignment.Start else Alignment.CenterHorizontally,
     ) {
 
         Box(
             modifier = Modifier
+                .widthIn(max = maxPosterWidth)
                 .fillMaxWidth()
                 .aspectRatio(TvTokens.Layout.PosterAspectRatio)
                 .then(

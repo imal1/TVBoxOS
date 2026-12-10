@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -48,9 +49,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -59,6 +62,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.github.tvbox.osc.ui.compose.components.TopBarSourceFocusKey
 import com.github.tvbox.osc.ui.compose.components.TvButtonVariant
 import com.github.tvbox.osc.ui.compose.components.TvEmptyStateView
 import com.github.tvbox.osc.ui.compose.components.TvErrorStateView
@@ -89,7 +93,7 @@ import kotlinx.coroutines.delay
 
 /**
  * Module 1: Home Screen — Android TV TopBar + Upper-Right Debounced Hero Backdrop
- * + Left Real-Metadata Hero (collapses on Row 2+) + Apple TV 7-column Liquid Glass / Fallback Dock.
+ * + Left Real-Metadata Hero (collapses on Row 2+) + Apple TV 5-column Liquid Glass / Fallback Dock.
  */
 @Composable
 fun HomeScreen(
@@ -121,7 +125,8 @@ fun HomeScreen(
 
     val uiState = viewModel.uiState
 
-    val modeButtonKey = remember { FocusItemKey.forAction("home_mode_switch") }
+    val modeButtonKeys = remember { HomeRecommendMode.entries.associateWith { FocusItemKey.forAction("home_mode_${it.name}") } }
+    val selectedModeKey = modeButtonKeys.getValue(uiState.recommendMode)
     val retryButtonKey = remember { FocusItemKey.forAction("home_retry") }
     val emptySettingsKey = remember { FocusItemKey.forAction("home_empty_settings") }
 
@@ -164,18 +169,19 @@ fun HomeScreen(
     }
 
     val currentShelfItems = (uiState.shelfState as? HomeShelfState.Content)?.items.orEmpty()
-    val zoneItems = remember(topBarTabs, currentShelfItems, modeButtonKey, retryButtonKey, emptySettingsKey) {
+    val zoneItems = remember(topBarTabs, currentShelfItems, modeButtonKeys, retryButtonKey, emptySettingsKey) {
         mapOf(
             "topbar" to buildList {
                 add(TvTopBarAction.Search.focusKey)
                 topBarTabs.forEach { add(it.focusKey) }
+                add(TopBarSourceFocusKey)
                 add(TvTopBarAction.Live.focusKey)
                 add(TvTopBarAction.History.focusKey)
                 add(TvTopBarAction.Collect.focusKey)
                 add(TvTopBarAction.Push.focusKey)
                 add(TvTopBarAction.Settings.focusKey)
             },
-            "hero" to listOf(modeButtonKey),
+            "hero" to modeButtonKeys.values.toList(),
             "state" to listOf(emptySettingsKey, retryButtonKey),
             "shelf" to currentShelfItems.map { it.stableKey },
         )
@@ -237,7 +243,7 @@ fun HomeScreen(
                 currentShelfItems.isNotEmpty() -> currentShelfItems.first().stableKey
                 uiState.configStatus == HomeConfigStatus.EmptyConfig -> emptySettingsKey
                 uiState.configStatus is HomeConfigStatus.Error || uiState.shelfState is HomeShelfState.Error -> retryButtonKey
-                else -> modeButtonKey
+                else -> selectedModeKey
             }
             withFrameNanos { }
             if (focusRegistry.requestFocus(defaultTarget)) {
@@ -279,6 +285,8 @@ fun HomeScreen(
             TvTopBar(
                 tabs = topBarTabs,
                 activeTabId = "mine",
+                sourceKey = uiState.sourceKey,
+                onSourceChanged = viewModel::refreshHomeSource,
                 sourceName = uiState.sourceName.takeIf { it.isNotBlank() },
                 onSelectTab = { tab ->
                     if (tab.id != "mine") {
@@ -299,7 +307,10 @@ fun HomeScreen(
                     leaveWithAnchor("topbar", action.focusKey, -1, nav)
                 },
                 focusRegistry = focusRegistry,
-                onFocusKeyChanged = { focusCoordinator.onUserMovedFocus(routeKey) },
+                onFocusKeyChanged = { key ->
+                    if (key == TopBarSourceFocusKey) viewModel.initialCardFocusApplied = true
+                    focusCoordinator.onUserMovedFocus(routeKey)
+                },
             )
 
             // Config-level empty or error states
@@ -347,9 +358,9 @@ fun HomeScreen(
                 HomeConfigStatus.Loading -> {
                     HomeHeroInfoSection(
                         uiState = uiState,
-                        modeButtonKey = modeButtonKey,
+                        modeButtonKeys = modeButtonKeys,
                         focusRegistry = focusRegistry,
-                        onCycleMode = {},
+                        onSelectMode = viewModel::selectRecommendMode,
                         onUserFocus = { focusCoordinator.onUserMovedFocus(routeKey) },
                     )
                     TvLoadingStateView(
@@ -363,15 +374,16 @@ fun HomeScreen(
                 HomeConfigStatus.Ready -> {
                     HomeHeroInfoSection(
                         uiState = uiState,
-                        modeButtonKey = modeButtonKey,
+                        modeButtonKeys = modeButtonKeys,
                         focusRegistry = focusRegistry,
-                        onCycleMode = { viewModel.cycleRecommendMode() },
+                        onSelectMode = viewModel::selectRecommendMode,
                         onUserFocus = {
+                            viewModel.initialCardFocusApplied = true
                             focusCoordinator.onUserMovedFocus(routeKey)
                         },
                     )
 
-                    // Shelf Area (Loading / Empty / Error / 7-column Apple TV Glass Dock)
+                    // Shelf Area (Loading / Empty / Error / 5-column Apple TV Glass Dock)
                     when (val shelf = uiState.shelfState) {
                         HomeShelfState.Loading -> {
                             TvLoadingStateView(
@@ -393,7 +405,7 @@ fun HomeScreen(
                                 subtitle = emptyMsg,
                                 primaryActionLabel = "切换推荐模式",
                                 onPrimaryAction = {
-                                    viewModel.cycleRecommendMode()
+                                    focusRegistry.requestFocus(selectedModeKey)
                                 },
                                 primaryActionModifier = Modifier.tvFocusTarget(
                                     key = retryButtonKey,
@@ -481,45 +493,52 @@ fun HomeScreen(
                                         )
                                     }
 
-                                    LazyVerticalGrid(
-                                        columns = GridCells.Fixed(TvTokens.Layout.HomeShelfColumns),
-                                        state = gridState,
-                                        contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp, start = 6.dp, end = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(TvTokens.Layout.CardGapHome),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.fillMaxSize(),
-                                    ) {
-                                        itemsIndexed(
-                                            items = items,
-                                            key = { idx, item -> "${item.stableKey}#$idx" },
-                                        ) { index, item ->
-                                            TvPosterCard(
-                                                model = TvPosterCardModel(
-                                                    key = item.stableKey,
-                                                    title = item.title,
-                                                    posterUrl = item.posterUrl,
-                                                    badgeTopLeft = item.year,
-                                                    badgeBottomRight = item.remarks,
-                                                    subText = if (uiState.recommendMode == HomeRecommendMode.WatchHistory) item.sourceName else null,
-                                                ),
-                                                onClick = {
-                                                    val effect = viewModel.stateMachine.onCardConfirmed(item) ?: return@TvPosterCard
-                                                    leaveWithAnchor("shelf", item.stableKey, index) {
-                                                        when (effect) {
-                                                            is HomeEffect.OpenDetail -> onOpenDetail(effect.sourceKey, effect.vodId)
-                                                            is HomeEffect.OpenSearch -> onOpenSearch(effect.query)
+                                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                                        val captionLines = if (uiState.recommendMode == HomeRecommendMode.WatchHistory) 2 else 1
+                                        val captionHeight = with(LocalDensity.current) { 24.sp.toDp() + 5.dp } * captionLines
+                                        val rowHeight = (maxHeight - 10.dp - TvTokens.SafeInset.Vertical) / TvTokens.Focus.CardScale
+                                        val posterWidth = (rowHeight - captionHeight).coerceAtLeast(1.dp) * TvTokens.Layout.PosterAspectRatio
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(TvTokens.Layout.HomeShelfColumns),
+                                            state = gridState,
+                                            contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp, start = 6.dp, end = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(TvTokens.Layout.CardGapHome),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            itemsIndexed(
+                                                items = items,
+                                                key = { idx, item -> "${item.stableKey}#$idx" },
+                                            ) { index, item ->
+                                                TvPosterCard(
+                                                    maxPosterWidth = posterWidth,
+                                                    model = TvPosterCardModel(
+                                                        key = item.stableKey,
+                                                        title = item.title,
+                                                        posterUrl = item.posterUrl,
+                                                        badgeTopLeft = item.year,
+                                                        badgeBottomRight = item.remarks,
+                                                        subText = if (uiState.recommendMode == HomeRecommendMode.WatchHistory) item.sourceName else null,
+                                                    ),
+                                                    onClick = {
+                                                        val effect = viewModel.stateMachine.onCardConfirmed(item) ?: return@TvPosterCard
+                                                        leaveWithAnchor("shelf", item.stableKey, index) {
+                                                            when (effect) {
+                                                                is HomeEffect.OpenDetail -> onOpenDetail(effect.sourceKey, effect.vodId)
+                                                                is HomeEffect.OpenSearch -> onOpenSearch(effect.query)
+                                                            }
                                                         }
-                                                    }
-                                                },
-                                                onFocused = {
-                                                    focusCoordinator.onUserMovedFocus(routeKey)
-                                                    viewModel.onCardFocused(index)
-                                                },
-                                                modifier = Modifier.tvFocusTarget(
-                                                    key = item.stableKey,
-                                                    registry = focusRegistry,
-                                                ),
-                                            )
+                                                    },
+                                                    onFocused = {
+                                                        focusCoordinator.onUserMovedFocus(routeKey)
+                                                        viewModel.onCardFocused(index)
+                                                    },
+                                                    modifier = Modifier.tvFocusTarget(
+                                                        key = item.stableKey,
+                                                        registry = focusRegistry,
+                                                    ),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -616,9 +635,9 @@ private fun HomeHeroBackdrop(
 @Composable
 private fun HomeHeroInfoSection(
     uiState: HomeUiState,
-    modeButtonKey: String,
+    modeButtonKeys: Map<HomeRecommendMode, String>,
     focusRegistry: com.github.tvbox.osc.ui.compose.focus.TvFocusRegistry,
-    onCycleMode: () -> Unit,
+    onSelectMode: (HomeRecommendMode) -> Unit,
     onUserFocus: () -> Unit,
 ) {
     val focused = uiState.focusedItem
@@ -644,23 +663,19 @@ private fun HomeHeroInfoSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TvFocusButton(
-                    text = "首页推荐：${uiState.recommendMode.label}",
-                    onClick = onCycleMode,
-                    modifier = Modifier.tvFocusTarget(
-                        key = modeButtonKey,
-                        registry = focusRegistry,
-                        onFocused = onUserFocus,
-                    ),
-                )
-                val siteLabel = focused?.sourceName?.takeIf { it.isNotBlank() } ?: uiState.sourceName
-                if (siteLabel.isNotBlank()) {
-                    Text(
-                        text = siteLabel,
-                        color = TvTokens.Colors.TextMuted,
-                        fontSize = TvTokens.Type.Caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                HomeRecommendMode.entries.forEach { mode ->
+                    TvFocusButton(
+                        text = mode.label,
+                        fontSize = TvTokens.Type.RecommendationTab,
+                        selected = mode == uiState.recommendMode,
+                        underlineSelected = true,
+                        enabled = uiState.configStatus == HomeConfigStatus.Ready,
+                        onClick = { onSelectMode(mode) },
+                        modifier = Modifier.tvFocusTarget(
+                            key = modeButtonKeys.getValue(mode),
+                            registry = focusRegistry,
+                            onFocused = onUserFocus,
+                        ),
                     )
                 }
             }
@@ -675,6 +690,18 @@ private fun HomeHeroInfoSection(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 520.dp),
         )
+
+        if (uiState.configStatus == HomeConfigStatus.Ready && uiState.shelfState !is HomeShelfState.Error) {
+            uiState.categoryLoadError?.let { reason ->
+                Text(
+                    text = "${uiState.sourceName} · $reason",
+                    color = TvTokens.Colors.Warning,
+                    fontSize = TvTokens.Type.Caption,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
 
         // Real metadata line only (no fake ratings, duration, or Dolby/HDR badges)
         if (focused != null && (!focused.year.isNullOrBlank() || !focused.remarks.isNullOrBlank() || !focused.vodClass.isNullOrBlank())) {

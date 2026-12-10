@@ -45,7 +45,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * @description:
  */
 public class ApiConfig {
-    private static ApiConfig instance;
+    public static final String DEFAULT_API_URL = "http://47.96.82.41:6137/xgg.json";
+    private static volatile ApiConfig instance;
+    private String spider = "";
+    private final List<String> externalLiveUrls = new ArrayList<>();
     private LinkedHashMap<String, SourceBean> sourceBeanList;
     private SourceBean mHomeSource;
     private ParseBean mDefaultParse;
@@ -83,11 +86,7 @@ public class ApiConfig {
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
         final long reqSeq = configLoadSeq.incrementAndGet();
         OkGo.getInstance().cancelTag("api_config_load");
-        String apiUrl = Hawk.get(HawkConfig.API_URL, "");
-        if (apiUrl.isEmpty()) {
-            callback.error("-1");
-            return;
-        }
+        String apiUrl = getEffectiveApiUrl();
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && cache.exists()) {
             try {
@@ -193,11 +192,26 @@ public class ApiConfig {
         }
     }
 
+    public static String getEffectiveApiUrl() {
+        String stored = safeHawkGetString(HawkConfig.API_URL, "");
+        return stored == null || stored.trim().isEmpty() ? DEFAULT_API_URL : stored.trim();
+    }
+
+    public String getSpider() {
+        return spider;
+    }
+
+    public List<String> getExternalLiveUrls() {
+        return new ArrayList<>(externalLiveUrls);
+    }
+
     public void parseJson(String apiUrl, String jsonStr) {
         JsonObject infoJson = new Gson().fromJson(jsonStr, JsonObject.class);
         if (infoJson == null) {
             throw new IllegalArgumentException("Empty config json");
         }
+        String baseUrl = apiUrl.startsWith("clan://") ? clanToAddress(apiUrl) : apiUrl;
+        spider = ConfigReference.url(baseUrl, DefaultConfig.safeJsonString(infoJson, "spider", ""));
         sourceBeanList.clear();
         mHomeSource = null;
         // 远端站点源
@@ -217,15 +231,16 @@ public class ApiConfig {
                 sb.setKey(siteKey);
                 sb.setName(DefaultConfig.safeJsonString(obj, "name", siteKey));
                 sb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
-                // type 3 sites need a spider jar, which this app no longer loads
-                if (sb.getType() == 3)
-                    continue;
-                sb.setApi(DefaultConfig.safeJsonString(obj, "api", ""));
+                String api = DefaultConfig.safeJsonString(obj, "api", "");
+                sb.setApi(api.startsWith("csp_") ? api : ConfigReference.url(baseUrl, api));
+                String jar = DefaultConfig.safeJsonString(obj, "jar", "");
+                sb.setJar(jar.isEmpty() ? spider : ConfigReference.url(baseUrl, jar));
                 sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
                 sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
                 sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
-                sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
-                sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
+                String playerUrl = DefaultConfig.safeJsonString(obj, "playUrl", "");
+                sb.setPlayerUrl(playerUrl.startsWith("parse:") ? playerUrl : ConfigReference.url(baseUrl, playerUrl));
+                sb.setExt(ConfigReference.ext(baseUrl, obj.get("ext")));
                 sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
                 if (firstSite == null)
                     firstSite = sb;
@@ -257,20 +272,14 @@ public class ApiConfig {
                 JsonObject obj = opt.getAsJsonObject();
                 String name = DefaultConfig.safeJsonString(obj, "name", "");
                 String url = DefaultConfig.safeJsonString(obj, "url", "");
-                if (name.isEmpty() || url.isEmpty()) {
+                if (name.isEmpty()) {
                     continue;
                 }
                 ParseBean pb = new ParseBean();
                 pb.setName(name);
-                pb.setUrl(url);
-                String ext = (obj.has("ext") && obj.get("ext").isJsonObject())
-                        ? obj.get("ext").getAsJsonObject().toString()
-                        : "";
-                pb.setExt(ext);
                 pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
-                // parse types 2 and 3 were implemented by the spider jar
-                if (pb.getType() >= 2)
-                    continue;
+                pb.setUrl(pb.getType() < 2 ? ConfigReference.url(baseUrl, url) : url);
+                pb.setExt(ConfigReference.ext(baseUrl, obj.get("ext")));
                 parseBeanList.add(pb);
             }
         }
@@ -286,11 +295,20 @@ public class ApiConfig {
                 setDefaultParse(parseBeanList.get(0));
         }
         // 直播源
-        liveChannelGroupList.clear();           //修复从后台切换重复加载频道列表
+        liveChannelGroupList.clear();
+        externalLiveUrls.clear();
         JsonElement livesEl = infoJson.get("lives");
         if (livesEl != null && livesEl.isJsonArray()) {
             try {
-                String lives = livesEl.getAsJsonArray().toString();
+                JsonArray inlineLives = new JsonArray();
+                for (JsonElement entry : livesEl.getAsJsonArray()) {
+                    if (!entry.isJsonObject()) continue;
+                    JsonObject live = entry.getAsJsonObject();
+                    String url = DefaultConfig.safeJsonString(live, "url", "");
+                    if (!url.isEmpty()) externalLiveUrls.add(ConfigReference.url(baseUrl, url));
+                    else if (live.has("group") && live.has("channels")) inlineLives.add(entry);
+                }
+                String lives = inlineLives.toString();
                 int index = lives.indexOf("proxy://");
                 if (index != -1) {
                     int endIndex = lives.lastIndexOf("\"");
@@ -311,7 +329,7 @@ public class ApiConfig {
                     liveChannelGroup.setGroupName(url);
                     liveChannelGroupList.add(liveChannelGroup);
                 } else {
-                    loadLives(livesEl.getAsJsonArray());
+                    loadLives(inlineLives);
                 }
             } catch (Throwable th) {
                 th.printStackTrace();

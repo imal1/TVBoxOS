@@ -41,7 +41,7 @@ data class ParsedVideoListResult(
 )
 
 /**
- * Pure JVM parser for type 0 (XML) and type 1 (JSON) TVBox sources plus Douban Hot JSON.
+ * Pure JVM parser for XML and JSON responses returned by TVBox sites and Douban Hot.
  * Preserves sourceKey identity on every parsed item and guards against null/empty fields.
  */
 object TvSourceParser {
@@ -55,7 +55,7 @@ object TvSourceParser {
     ): ParsedSortResult? {
         return when (sourceType) {
             0 -> parseSortXml(raw, sourceKey, sourceName)
-            1 -> parseSortJson(raw, sourceKey, sourceName)
+            1, 3, 4 -> parseSortJson(raw, sourceKey, sourceName)
             else -> null
         }
     }
@@ -68,7 +68,7 @@ object TvSourceParser {
     ): ParsedVideoListResult? {
         val absXml = when (sourceType) {
             0 -> parseVideoXml(raw, sourceKey)
-            1 -> parseVideoJson(raw, sourceKey)
+            1, 3, 4 -> parseVideoJson(raw, sourceKey)
             else -> null
         } ?: return null
 
@@ -442,6 +442,8 @@ object TvSourceParser {
                     if (url.isNotBlank()) {
                         list.add(Movie.Video.UrlBean.UrlInfo.InfoBean(name, url))
                     }
+                } else if (part.isNotBlank()) {
+                    list.add(Movie.Video.UrlBean.UrlInfo.InfoBean("", part))
                 }
             }
             urlInfo.beanList = list

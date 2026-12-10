@@ -96,9 +96,25 @@ class TvMainActivity : ComponentActivity() {
         ControlManager.get().startServer()
 
         SingletonImageLoader.setSafe { context ->
+            val imageClient = OkGo.getInstance().okHttpClient.newBuilder()
+                .addNetworkInterceptor { chain ->
+                    val request = chain.request()
+                    if (!request.url.host.endsWith(".doubanio.com")) {
+                        return@addNetworkInterceptor chain.proceed(request)
+                    }
+                    val posterRequest = request.newBuilder()
+                    if (request.header("Referer") == null) {
+                        posterRequest.header("Referer", "https://movie.douban.com/")
+                    }
+                    if (request.header("User-Agent")?.startsWith("okhttp/") == true) {
+                        posterRequest.header("User-Agent", "TVBoxOS (Android TV)")
+                    }
+                    chain.proceed(posterRequest.build())
+                }
+                .build()
             ImageLoader.Builder(context)
                 .components {
-                    add(OkHttpNetworkFetcherFactory(callFactory = { OkGo.getInstance().okHttpClient }))
+                    add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
                 }
                 .build()
         }

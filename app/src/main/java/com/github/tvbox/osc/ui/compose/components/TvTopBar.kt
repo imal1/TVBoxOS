@@ -82,6 +82,8 @@ fun TvTopBar(
     onAction: (TvTopBarAction) -> Unit,
     focusRegistry: TvFocusRegistry,
     modifier: Modifier = Modifier,
+    sourceKey: String,
+    onSourceChanged: () -> Unit,
     sourceName: String? = null,
     activeAction: TvTopBarAction? = null,
     onFocusKeyChanged: ((String) -> Unit)? = null,
@@ -111,7 +113,7 @@ fun TvTopBar(
         Row(
             modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TopBarSearchPill(
                 active = activeAction == TvTopBarAction.Search,
@@ -149,24 +151,13 @@ fun TvTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val tagText = if (!sourceName.isNullOrBlank()) "TVBox · $sourceName" else "TVBox"
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 136.dp)
-                    .clip(TvTokens.Radii.PillShape)
-                    .background(Color(0x0FFFFFFF))
-                    .border(1.dp, Color(0x17FFFFFF), TvTokens.Radii.PillShape)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = tagText,
-                    color = TvTokens.Colors.TextMuted,
-                    fontSize = TvTokens.Type.Badge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            TvSourcePicker(
+                sourceKey = sourceKey,
+                sourceName = sourceName,
+                onSourceChanged = onSourceChanged,
+                focusRegistry = focusRegistry,
+                onFocused = { onFocusKeyChanged?.invoke(TopBarSourceFocusKey) },
+            )
 
             listOf(
                 TvTopBarAction.Live,
@@ -240,7 +231,7 @@ private fun TopBarSearchPill(
             .background(bg, TvTokens.Radii.PillShape)
             .border(1.5.dp, border, TvTokens.Radii.PillShape)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

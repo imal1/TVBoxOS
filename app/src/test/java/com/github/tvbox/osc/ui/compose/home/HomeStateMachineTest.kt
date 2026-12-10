@@ -96,12 +96,12 @@ class HomeStateMachineTest {
         assertEquals(0, sm.state.focusedIndex)
         assertFalse(sm.state.heroCollapsed)
 
-        sm.onCardFocused(6)
+        sm.onCardFocused(4)
         assertFalse(sm.state.heroCollapsed)
 
-        sm.onCardFocused(7)
+        sm.onCardFocused(5)
         assertTrue(sm.state.heroCollapsed)
-        assertEquals("影片8", sm.state.focusedItem?.title)
+        assertEquals("影片6", sm.state.focusedItem?.title)
 
         sm.onCardFocused(2)
         assertFalse(sm.state.heroCollapsed)

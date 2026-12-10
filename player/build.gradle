@@ -33,4 +33,6 @@ dependencies {
     api "androidx.media3:media3-datasource-rtmp:$media3"
     api "androidx.media3:media3-datasource-okhttp:$media3"
     api 'xyz.doikki.android.dkplayer:dkplayer-ui:3.3.5'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.mockito:mockito-core:5.14.2'
 }

@@ -12,6 +12,15 @@ public class SourceBean {
     private int filterable; // 可筛选?
     private String playerUrl; // 站点解析Url
     private String ext; // 扩展数据
+    private String jar;
+
+    public String getJar() {
+        return jar;
+    }
+
+    public void setJar(String jar) {
+        this.jar = jar;
+    }
     private ArrayList<String> categories = null; // 分类&排序
 
     public String getKey() {

@@ -21,6 +21,7 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (android.os.Process.isIsolated()) return;
         instance = this;
         AppDataManager.init();
         startup = StartupRecovery.forApplication(this::initializeServices);

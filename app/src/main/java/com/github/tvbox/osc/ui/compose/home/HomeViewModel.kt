@@ -41,6 +41,8 @@ class HomeViewModel : ViewModel() {
             hasBootstrapped = true
             lastConfigReloadSignal = configReloadSignal
             bootstrap(activity = activity, useCache = useCache)
+        } else if (uiState.configStatus == HomeConfigStatus.Ready && TvRepository.getHomeSource()?.key != uiState.sourceKey) {
+            refreshHomeSource()
         }
     }
 
@@ -71,60 +73,48 @@ class HomeViewModel : ViewModel() {
                     syncState()
                 }
 
-                is ApiConfigLoadOutcome.Success -> {
-                    val mode = TvRepository.readHomeRecommendMode()
-                    val includeSiteRec = mode == HomeRecommendMode.SiteRecommend
-                    val sortResult = TvRepository.fetchSortAndSiteRec(
-                        sourceKey = outcome.homeSourceKey,
-                        includeSiteRecommend = includeSiteRec,
-                    )
-                    if (reqGen != configRequestGen) return@launch
-
-                    val tabs = sortResult.getOrNull()?.first.orEmpty()
-                    val recCards = sortResult.getOrNull()?.second.orEmpty()
-                    cachedSiteRecCards = recCards
-
-                    val shelfGen = stateMachine.onConfigReady(
-                        sourceKey = outcome.homeSourceKey,
-                        sourceName = outcome.homeSourceName,
-                        tabs = tabs,
-                    )
-                    if (stateMachine.state.recommendMode != mode) {
-                        val modeGen = stateMachine.selectRecommendMode(mode)
-                        syncState()
-                        if (mode == HomeRecommendMode.SiteRecommend) {
-                            if (sortResult.isSuccess) {
-                                stateMachine.onShelfLoaded(modeGen, recCards)
-                            } else {
-                                stateMachine.onShelfFailed(modeGen, sortResult.exceptionOrNull()?.message ?: "站点请求失败")
-                            }
-                            syncState()
-                        } else {
-                            loadShelfInternal(reqGen, modeGen, outcome.homeSourceKey)
-                        }
-                    } else {
-                        syncState()
-                        if (mode == HomeRecommendMode.SiteRecommend) {
-                            if (sortResult.isSuccess) {
-                                stateMachine.onShelfLoaded(shelfGen, recCards)
-                            } else {
-                                stateMachine.onShelfFailed(shelfGen, sortResult.exceptionOrNull()?.message ?: "站点请求失败")
-                            }
-                            syncState()
-                        } else {
-                            loadShelfInternal(reqGen, shelfGen, outcome.homeSourceKey)
-                        }
-                    }
-                }
+                is ApiConfigLoadOutcome.Success -> loadSource(outcome.homeSourceKey, outcome.homeSourceName, reqGen)
             }
         }
     }
 
-    fun cycleRecommendMode() {
-        selectRecommendMode(stateMachine.state.recommendMode.next())
+    fun refreshHomeSource() {
+        val source = TvRepository.getHomeSource() ?: return
+        bootstrapJob?.cancel()
+        shelfJob?.cancel()
+        val reqGen = ++configRequestGen
+        cachedSiteRecCards = emptyList()
+        bootstrapJob = viewModelScope.launch {
+            loadSource(source.key, source.name.orEmpty().ifBlank { source.key }, reqGen)
+        }
+    }
+
+    private suspend fun loadSource(sourceKey: String, sourceName: String, reqGen: Long) {
+        val mode = TvRepository.readHomeRecommendMode()
+        val initialGen = stateMachine.onConfigReady(sourceKey, sourceName, emptyList())
+        val shelfGen = if (uiState.recommendMode == mode) initialGen else stateMachine.selectRecommendMode(mode)
+        syncState()
+        val includeRecommendations = mode == HomeRecommendMode.SiteRecommend
+        if (!includeRecommendations) loadShelfInternal(reqGen, shelfGen, sourceKey)
+
+        val result = TvRepository.fetchSortAndSiteRec(sourceKey, includeSiteRecommend = includeRecommendations)
+        if (reqGen != configRequestGen) return
+        result.onSuccess { (tabs, cards) ->
+            stateMachine.onTabsLoaded(tabs)
+            if (includeRecommendations) {
+                cachedSiteRecCards = cards
+                stateMachine.onShelfLoaded(shelfGen, cards)
+            }
+        }.onFailure { error ->
+            val message = error.message ?: "站点请求失败"
+            stateMachine.onTabsLoaded(emptyList(), error = message)
+            if (includeRecommendations) stateMachine.onShelfFailed(shelfGen, message)
+        }
+        syncState()
     }
 
     fun selectRecommendMode(mode: HomeRecommendMode) {
+        if (mode == uiState.recommendMode) return
         TvRepository.saveHomeRecommendMode(mode)
         val shelfGen = stateMachine.selectRecommendMode(mode)
         syncState()
@@ -198,7 +188,8 @@ class HomeViewModel : ViewModel() {
                     } else if (sourceKey.isNotBlank()) {
                         val res = TvRepository.fetchSortAndSiteRec(sourceKey, includeSiteRecommend = true)
                         if (reqGen != configRequestGen) return@launch
-                        res.onSuccess { (_, cards) ->
+                        res.onSuccess { (tabs, cards) ->
+                            stateMachine.onTabsLoaded(tabs)
                             cachedSiteRecCards = cards
                             stateMachine.onShelfLoaded(shelfGen, cards)
                         }.onFailure { err ->

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.net.wifi.WifiManager;
 
 import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.api.JarSiteRuntime;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.google.gson.JsonArray;
@@ -105,6 +106,7 @@ public class RemoteServer extends NanoHTTPD {
                         return process.doResponse(session, fileName, session.getParms(), null);
                     }
                 }
+                if (fileName.equals("/proxy")) return jarProxy(session);
                 if (fileName.startsWith("/file/")) {
                     try {
                         SharedFiles share = sharedFiles();
@@ -209,6 +211,35 @@ public class RemoteServer extends NanoHTTPD {
         }
         //default page: index.html
         return getRequestList.get(0).doResponse(session, "", null, null);
+    }
+
+    private Response jarProxy(IHTTPSession session) {
+        String remote = session.getRemoteIpAddress();
+        if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+            return createPlainTextResponse(Response.Status.FORBIDDEN, "仅供本机播放器访问");
+        }
+        try {
+            Object[] result = JarSiteRuntime.proxy(new HashMap<>(session.getParms()));
+            if (result == null || result.length < 3 || !(result[0] instanceof Number) || !(result[1] instanceof String)) {
+                throw new IOException("JAR 未返回代理响应");
+            }
+            Response.Status status = Response.Status.lookup(((Number) result[0]).intValue());
+            if (status == null) throw new IOException("代理响应状态无效");
+            Object body = result[2];
+            Response response;
+            if (body instanceof InputStream) response = newChunkedResponse(status, (String) result[1], (InputStream) body);
+            else if (body instanceof byte[]) response = newFixedLengthResponse(status, (String) result[1], new ByteArrayInputStream((byte[]) body), ((byte[]) body).length);
+            else response = newFixedLengthResponse(status, (String) result[1], body == null ? "" : body.toString());
+            if (result.length > 3 && result[3] instanceof Map) {
+                for (Object entry : ((Map<?, ?>) result[3]).entrySet()) {
+                    Map.Entry<?, ?> header = (Map.Entry<?, ?>) entry;
+                    response.addHeader(String.valueOf(header.getKey()), String.valueOf(header.getValue()));
+                }
+            }
+            return response;
+        } catch (Exception | LinkageError e) {
+            return createPlainTextResponse(Response.Status.INTERNAL_ERROR, "读取代理流失败");
+        }
     }
 
     public void setDataReceiver(DataReceiver receiver) {

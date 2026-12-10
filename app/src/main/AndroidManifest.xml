@@ -57,6 +57,12 @@
             android:exported="false"
             android:screenOrientation="landscape" />
 
+        <service
+            android:name=".api.ScriptSandboxService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":script_sandbox" />
+
         <receiver android:name=".receiver.SearchReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.content.movie.search.Action" />

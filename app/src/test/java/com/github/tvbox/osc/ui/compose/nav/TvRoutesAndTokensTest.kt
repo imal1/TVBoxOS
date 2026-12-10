@@ -53,7 +53,7 @@ class TvRoutesAndTokensTest {
     fun designTokensMatchTvSpecSafeAreaColumnsScalesAndColors() {
         assertTrue(TvTokens.SafeInset.Horizontal >= 48.dp)
         assertTrue(TvTokens.SafeInset.Vertical >= 27.dp)
-        assertEquals(7, TvTokens.Layout.HomeShelfColumns)
+        assertEquals(5, TvTokens.Layout.HomeShelfColumns)
         assertEquals(5, TvTokens.Layout.CategoryGridColumns)
         assertEquals(2f / 3f, TvTokens.Layout.PosterAspectRatio, 0.0001f)
 

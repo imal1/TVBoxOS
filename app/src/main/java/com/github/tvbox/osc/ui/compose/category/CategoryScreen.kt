@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +51,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.tv.material3.Text
+import com.github.tvbox.osc.ui.compose.components.TopBarSourceFocusKey
 import com.github.tvbox.osc.ui.compose.components.TvButtonVariant
 import com.github.tvbox.osc.ui.compose.components.TvEmptyStateView
 import com.github.tvbox.osc.ui.compose.components.TvErrorStateView
@@ -62,6 +64,7 @@ import com.github.tvbox.osc.ui.compose.components.TvTopBar
 import com.github.tvbox.osc.ui.compose.components.TvTopBarAction
 import com.github.tvbox.osc.ui.compose.components.TvTopBarTab
 import com.github.tvbox.osc.ui.compose.data.CategoryFilterDimension
+import com.github.tvbox.osc.ui.compose.data.CategoryTabModel
 import com.github.tvbox.osc.ui.compose.data.TvRepository
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchor
 import com.github.tvbox.osc.ui.compose.focus.FocusAnchorCoordinator
@@ -102,31 +105,58 @@ fun CategoryScreen(
     val materialState = LocalTvMaterialBinding.current.state
     val hazeState = rememberHazeState()
     val focusRegistry = rememberTvFocusRegistry()
-    val gridState = rememberLazyGridState()
-
-    val homeSource = remember { TvRepository.getHomeSource() }
+    val homeSource = TvRepository.getHomeSource()
     val sourceKey = homeSource?.key.orEmpty()
     val sourceName = homeSource?.name.orEmpty().ifBlank { sourceKey }
-    val cachedTabs = remember(sourceKey) { TvRepository.getCachedTabs(sourceKey) }
-    val categoryFilters = remember(sourceKey, typeId) {
-        TvRepository.getCachedCategoryTab(sourceKey, typeId)?.filters.orEmpty()
+    var routeSourceKey by rememberSaveable { mutableStateOf<String?>(sourceKey) }
+    var preferredName by rememberSaveable { mutableStateOf(typeName) }
+    var keepSourceFocus by rememberSaveable { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    var refreshGrid by rememberSaveable { mutableStateOf(false) }
+    var tabs by remember(sourceKey, reload) {
+        mutableStateOf<List<CategoryTabModel>?>(
+            TvRepository.getCachedTabs(sourceKey).takeIf { reload == 0 && !refreshGrid && it.isNotEmpty() },
+        )
     }
+    var tabsError by remember(sourceKey, reload) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sourceKey, reload) {
+        if (tabs != null) return@LaunchedEffect
+        if (sourceKey.isBlank()) {
+            tabsError = "未配置有效数据源"
+            return@LaunchedEffect
+        }
+        TvRepository.fetchSortAndSiteRec(sourceKey, includeSiteRecommend = false)
+            .onSuccess { tabs = it.first }
+            .onFailure { tabsError = it.message ?: "加载分类失败" }
+    }
+    val availableTabs = tabs.orEmpty()
+    val activeTab = availableTabs.firstOrNull { sourceKey == routeSourceKey && it.id == typeId }
+        ?: availableTabs.firstOrNull { it.name == preferredName }
+        ?: availableTabs.firstOrNull()
+    val activeId = activeTab?.id.orEmpty()
+    val activeName = activeTab?.name.orEmpty()
+    val gridState = key(sourceKey) { rememberLazyGridState() }
 
     val owner = checkNotNull(LocalViewModelStoreOwner.current)
-    val viewModel = remember(owner, sourceKey, typeId) {
+    val viewModel = remember(owner, sourceKey, activeTab) {
+        if (activeTab == null) return@remember null
         ViewModelProvider(
             owner,
             CategoryViewModel.Factory(
                 sourceKey = sourceKey,
                 sourceName = sourceName,
-                typeId = typeId,
-                typeName = typeName,
-                filters = categoryFilters,
+                typeId = activeId,
+                typeName = activeName,
+                filters = activeTab.filters,
             ),
-        )["cat_${sourceKey}_$typeId", CategoryViewModel::class.java]
+        )["cat_${sourceKey.length}_${sourceKey}_$activeId", CategoryViewModel::class.java]
     }
-    val uiState = viewModel.uiState
-    var showFilterModal by rememberSaveable { mutableStateOf(false) }
+    val uiState = viewModel?.uiState ?: CategoryUiState(
+        sourceKey = sourceKey, sourceName = sourceName, typeId = "", typeName = "", filters = emptyList(),
+        loadState = tabsError?.let { CategoryLoadState.Error(it) }
+            ?: if (tabs == null) CategoryLoadState.Loading else CategoryLoadState.Empty,
+    )
+    var showFilterModal by rememberSaveable(sourceKey) { mutableStateOf(false) }
     var lastFocusedKey by remember { mutableStateOf(FocusItemKey.forAction("cat_filter")) }
     var lastFocusedZone by remember { mutableStateOf("controls") }
 
@@ -154,11 +184,17 @@ fun CategoryScreen(
 
     // Load page 1 once per NavBackStackEntry (returning from Detail preserves filters & pagination)
     LaunchedEffect(viewModel) {
-        viewModel.ensureLoaded()
+        if (viewModel == null) return@LaunchedEffect
+        if (refreshGrid && viewModel.hasInitialized) {
+            viewModel.loadInitialPage()
+        } else {
+            viewModel.ensureLoaded()
+        }
+        refreshGrid = false
     }
 
     // Auto-pagination when scrolled near the bottom of the 5-column grid
-    val shouldLoadMore by remember {
+    val shouldLoadMore by remember(gridState) {
         derivedStateOf {
             val layoutInfo = gridState.layoutInfo
             val total = layoutInfo.totalItemsCount
@@ -166,20 +202,16 @@ fun CategoryScreen(
             total > 0 && lastVisible >= total - TvTokens.Layout.CategoryGridColumns
         }
     }
-    LaunchedEffect(shouldLoadMore, uiState.page, uiState.loadState, uiState.appendState) {
+    LaunchedEffect(viewModel, shouldLoadMore, uiState.page, uiState.loadState, uiState.appendState) {
         if (shouldLoadMore && uiState.hasMore && uiState.appendState == CategoryAppendState.Idle) {
-            viewModel.requestNextPage()
+            viewModel?.requestNextPage()
         }
     }
 
-    val topBarTabs = remember(cachedTabs, typeId, typeName) {
+    val topBarTabs = remember(availableTabs) {
         buildList {
             add(TvTopBarTab(id = "mine", label = "我的"))
-            if (cachedTabs.isNotEmpty()) {
-                cachedTabs.forEach { add(TvTopBarTab(id = it.id, label = it.name)) }
-            } else {
-                add(TvTopBarTab(id = typeId, label = typeName))
-            }
+            availableTabs.forEach { add(TvTopBarTab(id = it.id, label = it.name)) }
         }
     }
 
@@ -188,6 +220,7 @@ fun CategoryScreen(
             "topbar" to buildList {
                 add(TvTopBarAction.Search.focusKey)
                 topBarTabs.forEach { add(it.focusKey) }
+                add(TopBarSourceFocusKey)
                 add(TvTopBarAction.Live.focusKey)
                 add(TvTopBarAction.History.focusKey)
                 add(TvTopBarAction.Collect.focusKey)
@@ -201,16 +234,16 @@ fun CategoryScreen(
     }
 
     // Restore focus on return from Detail / Filter modal, or apply initial focus to first card
-    LaunchedEffect(resumeSignal, showFilterModal, uiState.loadState, uiState.items.size) {
+    LaunchedEffect(viewModel, resumeSignal, showFilterModal, keepSourceFocus, uiState.loadState, uiState.items.size) {
         if (showFilterModal) return@LaunchedEffect
         val isLoading = uiState.loadState == CategoryLoadState.Loading
+        val fallback = when {
+            uiState.items.isNotEmpty() -> uiState.items.first().stableKey
+            uiState.loadState is CategoryLoadState.Error -> retryBtnKey
+            uiState.selectedFilters.isNotEmpty() || activeTab == null -> resetEmptyBtnKey
+            else -> FocusItemKey.forTab(activeId)
+        }
         if (focusCoordinator.hasPendingRestore(routeKey)) {
-            val fallback = when {
-                uiState.items.isNotEmpty() -> uiState.items.first().stableKey
-                uiState.loadState is CategoryLoadState.Error -> retryBtnKey
-                uiState.selectedFilters.isNotEmpty() -> resetEmptyBtnKey
-                else -> FocusItemKey.forTab(typeId)
-            }
             when (
                 val res = focusCoordinator.resolveRestoreTargetByZone(
                     routeKey = routeKey,
@@ -252,16 +285,10 @@ fun CategoryScreen(
                 FocusRestoreResult.None,
                 -> Unit
             }
-        } else if (!viewModel.initialFocusDone && !isLoading) {
-            val target = when {
-                uiState.items.isNotEmpty() -> uiState.items.first().stableKey
-                uiState.loadState is CategoryLoadState.Error -> retryBtnKey
-                uiState.selectedFilters.isNotEmpty() -> resetEmptyBtnKey
-                else -> FocusItemKey.forTab(typeId)
-            }
+        } else if (viewModel?.initialFocusDone != true && !keepSourceFocus && !isLoading) {
             withFrameNanos { }
-            if (focusRegistry.requestFocus(target)) {
-                viewModel.initialFocusDone = true
+            if (!keepSourceFocus && focusRegistry.requestFocus(fallback)) {
+                viewModel?.initialFocusDone = true
             }
         }
     }
@@ -307,12 +334,21 @@ fun CategoryScreen(
         ) {
             TvTopBar(
                 tabs = topBarTabs,
-                activeTabId = typeId,
+                activeTabId = activeId,
+                sourceKey = sourceKey,
+                onSourceChanged = {
+                    routeSourceKey = null
+                    activeTab?.let { preferredName = it.name }
+                    keepSourceFocus = true
+                    focusCoordinator.clearRoute(routeKey)
+                    refreshGrid = true
+                    reload++
+                },
                 sourceName = sourceName.takeIf { it.isNotBlank() },
                 onSelectTab = { tab ->
                     if (tab.id == "mine") {
                         onNavigateHome()
-                    } else if (tab.id != typeId) {
+                    } else if (tab.id != activeId) {
                         onSelectCategory(tab.id, tab.label)
                     }
                 },
@@ -329,11 +365,28 @@ fun CategoryScreen(
                 },
                 focusRegistry = focusRegistry,
                 onFocusKeyChanged = { key ->
+                    if (key == TopBarSourceFocusKey) keepSourceFocus = true
                     lastFocusedKey = key
                     lastFocusedZone = "topbar"
                     focusCoordinator.onUserMovedFocus(routeKey)
                 },
             )
+
+            if (viewModel == null) {
+                when (val state = uiState.loadState) {
+                    is CategoryLoadState.Error -> TvErrorStateView(
+                        title = "分类加载失败", subtitle = state.message, onRetry = { reload++ },
+                        retryModifier = Modifier.tvFocusTarget(key = retryBtnKey, registry = focusRegistry),
+                    )
+                    CategoryLoadState.Empty -> TvEmptyStateView(
+                        title = "当前数据源暂无分类", subtitle = "可切换数据源或重新加载",
+                        primaryActionLabel = "重新加载", onPrimaryAction = { reload++ },
+                        primaryActionModifier = Modifier.tvFocusTarget(key = resetEmptyBtnKey, registry = focusRegistry),
+                    )
+                    else -> TvLoadingStateView(title = "正在加载分类…", hazeState = hazeState)
+                }
+                return@Column
+            }
 
             // Category Subbar: channel title, active filter chips, conditional Dynamic Filter button
             Row(
@@ -349,7 +402,7 @@ fun CategoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${typeName}频道",
+                        text = "${activeName}频道",
                         color = Color.White,
                         fontSize = TvTokens.Type.SectionTitle,
                         fontWeight = FontWeight.SemiBold,
@@ -392,7 +445,7 @@ fun CategoryScreen(
             when (val load = uiState.loadState) {
                 CategoryLoadState.Loading -> {
                     TvLoadingStateView(
-                        title = "正在加载「$typeName」...",
+                        title = "正在加载「$activeName」...",
                         hazeState = hazeState,
                         columns = TvTokens.Layout.CategoryGridColumns,
                         modifier = Modifier.weight(1f),
@@ -402,7 +455,7 @@ fun CategoryScreen(
                 CategoryLoadState.Empty -> {
                     val hasActiveFilters = uiState.selectedFilters.isNotEmpty()
                     TvEmptyStateView(
-                        title = if (hasActiveFilters) "当前筛选条件下暂无影片" else "「$typeName」暂无影片",
+                        title = if (hasActiveFilters) "当前筛选条件下暂无影片" else "「$activeName」暂无影片",
                         subtitle = if (hasActiveFilters) "可重置筛选条件或重新选择维度" else "当前数据源该分类未返回片单",
                         primaryActionLabel = if (hasActiveFilters) "重置筛选" else "重新加载",
                         onPrimaryAction = {
@@ -427,7 +480,7 @@ fun CategoryScreen(
 
                 is CategoryLoadState.Error -> {
                     TvErrorStateView(
-                        title = "「$typeName」加载失败",
+                        title = "「$activeName」加载失败",
                         subtitle = load.message,
                         onRetry = { viewModel.loadInitialPage() },
                         retryModifier = Modifier.tvFocusTarget(
@@ -542,14 +595,14 @@ fun CategoryScreen(
         }
 
         // Single-layer Dynamic Filter Modal (GlassPanel / Fallback)
-        if (showFilterModal) {
+        if (showFilterModal && viewModel != null) {
             BackHandler {
                 showFilterModal = false
                 focusCoordinator.popModalTrigger(routeKey)
             }
             CategoryFilterModal(
                 hazeState = hazeState,
-                typeName = typeName,
+                typeName = activeName,
                 dimensions = uiState.filters,
                 initialSelected = uiState.selectedFilters,
                 onApply = { draft ->

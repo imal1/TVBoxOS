@@ -20,7 +20,7 @@ object TvTokens {
     }
 
     object Layout {
-        const val HomeShelfColumns = 7
+        const val HomeShelfColumns = 5
         const val CategoryGridColumns = 5
         const val SearchThumbColumns = 3
         const val PosterAspectRatio = 2f / 3f
@@ -142,16 +142,19 @@ object TvTokens {
     }
 
     object Type {
-        val HeroTitle = 30.sp
-        val HeroTitleCompact = 22.sp
-        val ModalTitle = 17.sp
-        val SectionTitle = 14.sp
-        val TopBarTab = 14.sp
-        val TopBarClock = 15.sp
-        val Button = 13.sp
-        val Body = 12.sp
-        val PosterTitle = 12.sp
-        val Caption = 11.sp
-        val Badge = 10.sp
+        // 原型 1280 × 720 映射到电视 960 × 540 dp，默认字体缩放下每 CSS px 对应 0.75 sp。
+        val HeroTitle = 37.5.sp
+        val HeroTitleCompact = 30.sp
+        val ModalTitle = 22.5.sp
+        val SectionTitle = 18.75.sp
+        val TopBarTab = 20.25.sp
+        val TopBarClock = 22.5.sp
+        val Source = 17.25.sp
+        val RecommendationTab = 16.5.sp
+        val Button = 18.sp
+        val Body = 18.sp
+        val PosterTitle = 18.sp
+        val Caption = 16.5.sp
+        val Badge = 15.75.sp
     }
 }

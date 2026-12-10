@@ -134,6 +134,13 @@
 #okio
 -dontwarn okio.**
 -keep class okio.**{*;}
+# These public names form the binary interface used by verified site DEX files.
+-keep class com.github.catvod.crawler.Spider { *; }
+-keep class com.github.catvod.crawler.SpiderApi { *; }
+-keep class com.github.catvod.crawler.SpiderDebug { *; }
+-keep class com.google.gson.** { *; }
+-keep class org.jsoup.** { *; }
+
 #gson
 # Gson specific classes
 -dontwarn sun.misc.**

@@ -37,6 +37,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private boolean mIsPreparing;
     private boolean awaitingRender;
     private boolean renderedFrame;
+    private boolean triedLiveWindowRecovery;
+    private Player.Listener errorListener;
     private MediaTransferRate transferRate;
 
     private LoadControl mLoadControl;
@@ -76,6 +78,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
+        detachErrorListener();
+        triedLiveWindowRecovery = false;
         transferRate = new MediaTransferRate(SystemClock::elapsedRealtime);
         mMediaSource = mMediaSourceHelper.getMediaSource(path, headers, false, transferRate);
     }
@@ -103,6 +107,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void stop() {
         if (mInternalPlayer == null)
             return;
+        detachErrorListener();
         mInternalPlayer.stop();
     }
 
@@ -117,12 +122,30 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         awaitingRender = true;
         renderedFrame = false;
         mIsPreparing = true;
+        detachErrorListener();
         mInternalPlayer.setMediaSource(mMediaSource);
+        errorListener = new Player.Listener() {
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                if (errorListener != this) return;
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                        && !triedLiveWindowRecovery && mInternalPlayer.isCurrentMediaItemLive()) {
+                    triedLiveWindowRecovery = true;
+                    mInternalPlayer.seekToDefaultPosition();
+                    if (errorListener == this) mInternalPlayer.prepare();
+                    return;
+                }
+                awaitingRender = false;
+                if (mPlayerEventListener != null) mPlayerEventListener.onError();
+            }
+        };
+        mInternalPlayer.addListener(errorListener);
         mInternalPlayer.prepare();
     }
 
     @Override
     public void reset() {
+        detachErrorListener();
         awaitingRender = false;
         transferRate = null;
         if (mInternalPlayer != null) {
@@ -158,6 +181,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void release() {
+        detachErrorListener();
         awaitingRender = false;
         transferRate = null;
         if (mInternalPlayer != null) {
@@ -281,11 +305,11 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
     }
 
-    @Override
-    public void onPlayerError(PlaybackException error) {
-        awaitingRender = false;
-        if (mPlayerEventListener != null) {
-            mPlayerEventListener.onError();
+    private void detachErrorListener() {
+        if (errorListener != null) {
+            Player.Listener previous = errorListener;
+            errorListener = null;
+            mInternalPlayer.removeListener(previous);
         }
     }
 

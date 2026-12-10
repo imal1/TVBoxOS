@@ -61,6 +61,7 @@ data class HomeUiState(
     val sourceKey: String = "",
     val sourceName: String = "",
     val tabs: List<CategoryTabModel> = emptyList(),
+    val categoryLoadError: String? = null,
     val recommendMode: HomeRecommendMode = HomeRecommendMode.DoubanHot,
     val shelfState: HomeShelfState = HomeShelfState.Loading,
     val focusedIndex: Int = 0,
@@ -89,6 +90,9 @@ class HomeStateMachine(
         generation++
         state = state.copy(
             configStatus = HomeConfigStatus.Loading,
+            sourceKey = "",
+            sourceName = "",
+            tabs = emptyList(),
             shelfState = HomeShelfState.Loading,
             focusedIndex = 0,
             heroCollapsed = false,
@@ -128,11 +132,16 @@ class HomeStateMachine(
             sourceKey = sourceKey,
             sourceName = sourceName,
             tabs = tabs,
+            categoryLoadError = null,
             shelfState = HomeShelfState.Loading,
             focusedIndex = 0,
             heroCollapsed = false,
         )
         return generation
+    }
+
+    fun onTabsLoaded(tabs: List<CategoryTabModel>, error: String? = null) {
+        state = state.copy(tabs = tabs, categoryLoadError = error)
     }
 
     fun selectRecommendMode(mode: HomeRecommendMode): Long {
