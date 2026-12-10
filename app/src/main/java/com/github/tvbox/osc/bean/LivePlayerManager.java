@@ -3,6 +3,7 @@ package com.github.tvbox.osc.bean;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.PlayerType;
+import com.github.tvbox.osc.data.RoomAccess;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONException;
@@ -12,7 +13,10 @@ import xyz.doikki.videoplayer.player.VideoView;
 
 public class LivePlayerManager {
     private int defaultPlayer, defaultRender, defaultScale;
+    // Config objects are replaced on every edit. Queued writes retain their original snapshot.
+    private final java.util.Map<String, JSONObject> accepted = new java.util.HashMap<>();
     private JSONObject current;
+    private VideoView configuredView;
 
     public void init(VideoView videoView) {
         defaultPlayer = Hawk.get(HawkConfig.PLAY_TYPE, PlayerType.MEDIA3);
@@ -34,12 +38,13 @@ public class LivePlayerManager {
     }
 
     private void apply(VideoView videoView, JSONObject selected) {
-        if (current != null && current.optInt("pl") == selected.optInt("pl")
+        if (configuredView == videoView && current != null && current.optInt("pl") == selected.optInt("pl")
                 && current.optInt("pr") == selected.optInt("pr")) {
             videoView.setScreenScaleType(selected.optInt("sc"));
         } else {
             PlayerHelper.updateCfg(videoView, selected);
         }
+        configuredView = videoView;
         current = selected;
     }
 
@@ -48,13 +53,18 @@ public class LivePlayerManager {
     }
 
     public void getLiveChannelPlayer(VideoView videoView, String channelName) {
-        JSONObject saved = Hawk.get(channelName, null);
+        JSONObject saved = accepted.get(channelName);
+        if (saved == null) saved = Hawk.get(channelName, null);
         if (saved == null) {
             getDefaultLiveChannelPlayer(videoView);
             return;
         }
         apply(videoView, config(saved.optInt("pl", PlayerType.MEDIA3),
                 saved.optInt("pr", defaultRender), saved.optInt("sc", defaultScale)));
+    }
+
+    public void applyCurrentChannelPlayer(VideoView videoView) {
+        apply(videoView, current);
     }
 
     public int getLivePlayerType() {
@@ -66,10 +76,11 @@ public class LivePlayerManager {
     }
 
     private void save(String channelName) {
+        accepted.put(channelName, current);
         if (current.toString().equals(config(defaultPlayer, defaultRender, defaultScale).toString())) {
-            Hawk.delete(channelName);
+            RoomAccess.removePreference(channelName);
         } else {
-            Hawk.put(channelName, current);
+            RoomAccess.savePreference(channelName, current);
         }
     }
 

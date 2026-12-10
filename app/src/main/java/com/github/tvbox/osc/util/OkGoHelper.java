@@ -7,8 +7,6 @@ import com.lzy.okgo.https.HttpsUtils;
 import okhttp3.logging.HttpLoggingInterceptor;
 import com.lzy.okgo.model.HttpHeaders;
 import com.orhanobut.hawk.Hawk;
-import com.squareup.picasso.OkHttp3Downloader;
-import com.squareup.picasso.Picasso;
 
 import java.io.File;
 import java.security.cert.CertificateException;
@@ -73,6 +71,7 @@ public class OkGoHelper {
     }
 
     static void initDnsOverHttps() {
+        dnsHttpsList.clear();
         dnsHttpsList.add("关闭");
         dnsHttpsList.add("腾讯");
         dnsHttpsList.add("阿里");
@@ -113,13 +112,6 @@ public class OkGoHelper {
         OkGo.getInstance().setOkHttpClient(okHttpClient);
 
         initExoOkHttpClient();
-        initPicasso(okHttpClient);
-    }
-
-    static void initPicasso(OkHttpClient client) {
-        OkHttp3Downloader downloader = new OkHttp3Downloader(client);
-        Picasso picasso = new Picasso.Builder(App.getInstance()).downloader(downloader).build();
-        Picasso.setSingletonInstance(picasso);
     }
 
     private static synchronized void setOkHttpSsl(OkHttpClient.Builder builder) {

@@ -109,16 +109,54 @@ public class DefaultConfig {
     private static final Pattern snifferMatch = Pattern.compile("http((?!http).){26,}?\\.(m3u8|mp4)\\?.*|http((?!http).){26,}\\.(m3u8|mp4)|http((?!http).){26,}?/m3u8\\?pt=m3u8.*|http((?!http).)*?default\\.ixigua\\.com/.*|http((?!http).)*?cdn-tos[^\\?]*|http((?!http).)*?/obj/tos[^\\?]*|http.*?/player/m3u8play\\.php\\?url=.*|http.*?/player/.*?[pP]lay\\.php\\?url=.*|http.*?/playlist/m3u8/\\?vid=.*|http.*?\\.php\\?type=m3u8&.*|http.*?/download.aspx\\?.*|http.*?/api/up_api.php\\?.*|https.*?\\.66yk\\.cn.*|http((?!http).)*?netease\\.com/file/.*");
 
     public static boolean isVideoFormat(String url) {
-        if (url.contains("=http") || url.contains("=https") || url.contains("=https%3a%2f") || url.contains("=http%3a%2f")) {
+        if (url == null) {
             return false;
         }
-        if (snifferMatch.matcher(url).find()) {
-            if (url.contains("cdn-tos") && (url.contains(".js") || url.contains(".css"))) {
+        String trimmed = url.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String lower = trimmed.toLowerCase();
+        if (lower.contains("=http") || lower.contains("=https")
+                || lower.contains("=https%3a%2f") || lower.contains("=http%3a%2f")) {
+            return false;
+        }
+        if (isDirectHttpMediaPath(trimmed, lower)) {
+            return true;
+        }
+        if (snifferMatch.matcher(trimmed).find()) {
+            if (lower.contains("cdn-tos") && (lower.contains(".js") || lower.contains(".css"))) {
                 return false;
             }
             return true;
         }
         return false;
+    }
+
+    private static boolean isDirectHttpMediaPath(String trimmed, String lower) {
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false;
+        }
+        int schemeEnd = lower.indexOf("://") + 3;
+        int queryIdx = lower.indexOf('?', schemeEnd);
+        int hashIdx = lower.indexOf('#', schemeEnd);
+        int pathEnd = lower.length();
+        if (queryIdx >= 0 && queryIdx < pathEnd) {
+            pathEnd = queryIdx;
+        }
+        if (hashIdx >= 0 && hashIdx < pathEnd) {
+            pathEnd = hashIdx;
+        }
+        String withoutQuery = lower.substring(schemeEnd, pathEnd);
+        int slashIdx = withoutQuery.indexOf('/');
+        if (slashIdx < 0) {
+            return false;
+        }
+        String path = withoutQuery.substring(slashIdx);
+        if (path.contains("http://") || path.contains("https://")) {
+            return false;
+        }
+        return path.endsWith(".mp4") || path.endsWith(".m3u8");
     }
 
 

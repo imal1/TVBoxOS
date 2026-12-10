@@ -1,55 +1,49 @@
 package com.github.tvbox.osc.ui.activity;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.IntEvaluator;
-import android.animation.ObjectAnimator;
+import android.graphics.Color;
+import android.os.Bundle;
 import android.os.Handler;
-import android.view.Gravity;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Toast;
 
-import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.RecyclerView;
+import androidx.annotation.Nullable;
+import androidx.compose.ui.platform.ComposeView;
 
-import com.chad.library.adapter.base.BaseQuickAdapter;
-import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
-import com.github.tvbox.osc.base.App;
-import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.LiveChannelGroup;
 import com.github.tvbox.osc.bean.LiveChannelItem;
 import com.github.tvbox.osc.bean.LivePlayerManager;
-import com.github.tvbox.osc.bean.LiveSettingGroup;
-import com.github.tvbox.osc.bean.LiveSettingItem;
-import com.github.tvbox.osc.player.controller.LiveController;
-import com.github.tvbox.osc.ui.adapter.LiveChannelGroupAdapter;
-import com.github.tvbox.osc.ui.adapter.LiveChannelItemAdapter;
-import com.github.tvbox.osc.ui.adapter.LiveSettingGroupAdapter;
-import com.github.tvbox.osc.ui.adapter.LiveSettingItemAdapter;
-import com.github.tvbox.osc.ui.dialog.LivePasswordDialog;
-import com.github.tvbox.osc.ui.tv.widget.ViewObj;
-import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.ui.compose.player.LiveChannelModel;
+import com.github.tvbox.osc.ui.compose.player.LiveLoadStatus;
+import com.github.tvbox.osc.ui.compose.player.LiveDrawerMode;
+import com.github.tvbox.osc.ui.compose.player.LiveEngineBridgeController;
+import com.github.tvbox.osc.ui.compose.player.LiveGroupModel;
+import com.github.tvbox.osc.ui.compose.player.LivePlayerCommand;
+import com.github.tvbox.osc.ui.compose.player.LivePlayerOverlayHost;
+import com.github.tvbox.osc.ui.compose.player.LivePlayerStateMachine;
+import com.github.tvbox.osc.ui.compose.player.LivePreferencesSnapshot;
+import com.github.tvbox.osc.ui.compose.player.LiveSettingCategory;
+import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.HawkConfig;
-import com.github.tvbox.osc.util.PlayerType;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
+import com.github.tvbox.osc.data.RoomAccess;
 import com.orhanobut.hawk.Hawk;
-import com.owen.tvrecyclerview.widget.TvRecyclerView;
-import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -57,118 +51,552 @@ import java.util.Locale;
 import xyz.doikki.videoplayer.player.VideoView;
 
 /**
- * @author pj567
- * @date :2021/1/12
- * @description:
+ * Standalone Live TV Player Activity:
+ * Native dkplayer VideoView (Media3 / System with per-channel memory via LivePlayerManager) underneath,
+ * pure solid-scrim Compose dual drawers & password modal on top (ZERO Haze blur, NO fake EPG/logos).
  */
-public class LivePlayActivity extends BaseActivity {
+public class LivePlayActivity extends ComponentActivity {
+    private final Object proxyTag = new Object();
+    private int loadGeneration;
+    private boolean foreground;
+    private boolean initialLoad = true;
+    private Runnable pendingLoad;
+    private Runnable pendingEngineEvent;
+    private static final long TICK_INTERVAL_MS = 500L;
+
     private VideoView mVideoView;
-    private TextView tvChannelInfo;
-    private TextView tvTime;
-    private TextView tvNetSpeed;
-    private LinearLayout tvLeftChannelListLayout;
-    private TvRecyclerView mChannelGroupView;
-    private TvRecyclerView mLiveChannelView;
-    private LiveChannelGroupAdapter liveChannelGroupAdapter;
-    private LiveChannelItemAdapter liveChannelItemAdapter;
+    private LiveEngineBridgeController mBridgeController;
+    private LivePlayerStateMachine mStateMachine;
+    private LivePlayerOverlayHost mOverlayHost;
+    private final LivePlayerManager livePlayerManager = new LivePlayerManager();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final SimpleDateFormat clockFormat = new SimpleDateFormat("HH:mm:ss", Locale.US);
 
-    private LinearLayout tvRightSettingLayout;
-    private TvRecyclerView mSettingGroupView;
-    private TvRecyclerView mSettingItemView;
-    private LiveSettingGroupAdapter liveSettingGroupAdapter;
-    private LiveSettingItemAdapter liveSettingItemAdapter;
-    private List<LiveSettingGroup> liveSettingGroupList = new ArrayList<>();
+    private int tickCounter = 0;
 
-    private Handler mHandler = new Handler();
-
-    private List<LiveChannelGroup> liveChannelGroupList = new ArrayList<>();
-    private int currentChannelGroupIndex = 0;
-    private int currentLiveChannelIndex = -1;
-    private int currentLiveChangeSourceTimes = 0;
-    private LiveChannelItem currentLiveChannelItem = null;
-    private LivePlayerManager livePlayerManager = new LivePlayerManager();
-    private ArrayList<Integer> channelGroupPasswordConfirmed = new ArrayList<>();
+    private final Runnable mTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!foreground || isFinishing() || isDestroyed()) return;
+            long now = SystemClock.elapsedRealtime();
+            tickCounter++;
+            if (tickCounter % 2 == 0) {
+                if (mStateMachine.getState().getPreferences().getShowTime()) {
+                    mStateMachine.updateClock(clockFormat.format(new Date()));
+                }
+                if (mStateMachine.getState().getPreferences().getShowNetSpeed() && mVideoView != null) {
+                    mStateMachine.updateNetSpeed(mVideoView.getTcpSpeed());
+                }
+            }
+            LivePlayerCommand cmd = mStateMachine.onTick(now);
+            renderOverlay();
+            executeCommand(cmd);
+            mHandler.postDelayed(this, TICK_INTERVAL_MS);
+        }
+    };
 
     @Override
-    protected int getLayoutResID() {
-        return R.layout.activity_live_play;
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (com.github.tvbox.osc.ui.compose.TvMainActivity.awaitStartup(this)) return;
+        AppManager.getInstance().addActivity(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        mStateMachine = new LivePlayerStateMachine();
+        initViews();
+        initBackHandler();
+        initPreferences();
     }
 
-    @Override
-    protected void init() {
-        setLoadSir(findViewById(R.id.live_root));
-        mVideoView = findViewById(R.id.mVideoView);
+    private void initViews() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
 
-        tvLeftChannelListLayout = findViewById(R.id.tvLeftChannnelListLayout);
-        mChannelGroupView = findViewById(R.id.mGroupGridView);
-        mLiveChannelView = findViewById(R.id.mChannelGridView);
-        tvRightSettingLayout = findViewById(R.id.tvRightSettingLayout);
-        mSettingGroupView = findViewById(R.id.mSettingGroupView);
-        mSettingItemView = findViewById(R.id.mSettingItemView);
-        tvChannelInfo = findViewById(R.id.tvChannel);
-        tvTime = findViewById(R.id.tvTime);
-        tvNetSpeed = findViewById(R.id.tvNetSpeed);
+        mVideoView = new VideoView(this);
+        mVideoView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(mVideoView);
 
-        initVideoView();
-        initChannelGroupView();
-        initLiveChannelView();
-        initSettingGroupView();
-        initSettingItemView();
-        initLiveChannelList();
-        initLiveSettingGroupList();
+        ComposeView overlayView = new ComposeView(this);
+        overlayView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(overlayView);
+
+        setContentView(root);
+
+        View decor = getWindow().getDecorView();
+        decor.post(() -> {
+            if (decor.getWindowInsetsController() != null) {
+                decor.getWindowInsetsController().hide(WindowInsets.Type.systemBars());
+            }
+        });
+
+        mOverlayHost = new LivePlayerOverlayHost(new LivePlayerOverlayHost.Actions() {
+            @Override
+            public void onSelectBrowsingGroup(int groupIndex) {
+                mStateMachine.selectBrowsingGroup(groupIndex, SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onSelectChannel(int groupIndex, int channelIndex) {
+                LivePlayerCommand cmd = mStateMachine.selectChannelFromDrawer(
+                        groupIndex, channelIndex, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onOpenPasswordForGroup(int groupIndex) {
+                mStateMachine.openPasswordPrompt(groupIndex, -1);
+                renderOverlay();
+            }
+
+            @Override
+            public void onSubmitPassword(@NonNull String password) {
+                LivePlayerCommand cmd = mStateMachine.submitGroupPassword(password, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onCancelPassword() {
+                mStateMachine.cancelPasswordPrompt(SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onSelectSettingCategory(@NonNull LiveSettingCategory category) {
+                mStateMachine.selectSettingCategory(category, SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onSelectSourceIndex(int sourceIndex) {
+                LivePlayerCommand cmd = mStateMachine.selectSourceIndexFromSettings(
+                        sourceIndex, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onSelectScale(int scaleType) {
+                LivePlayerCommand cmd = mStateMachine.selectScaleFromSettings(
+                        scaleType, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onSelectPlayerType(int playerType) {
+                LivePlayerCommand cmd = mStateMachine.selectPlayerTypeFromSettings(
+                        playerType, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onSelectTimeout(int timeoutIndex) {
+                LivePlayerCommand cmd = mStateMachine.selectTimeoutFromSettings(
+                        timeoutIndex, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onTogglePreference(int prefIndex) {
+                LivePlayerCommand cmd = mStateMachine.togglePreferenceFromSettings(
+                        prefIndex, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onRetryLoad() {
+                loadLiveChannels();
+            }
+
+            @Override
+            public void onRetryCurrentStream() {
+                executeCommand(mStateMachine.retryFailedChannel(SystemClock.elapsedRealtime()));
+                renderOverlay();
+            }
+
+            @Override
+            public void onOpenChannelDrawer() {
+                mStateMachine.openChannelDrawer(SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onExit() {
+                finish();
+            }
+
+            @Override
+            public void onDrawerInteraction() {
+                mStateMachine.touchDrawerInteraction(SystemClock.elapsedRealtime());
+            }
+        });
+        mOverlayHost.attachTo(overlayView);
     }
 
-    @Override
-    public void onBackPressed() {
-        if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideChannelListRun);
-            mHandler.post(mHideChannelListRun);
+    void replaceEngine(final long session) {
+        pendingEngineEvent = null;
+        FrameLayout parent = (FrameLayout) mVideoView.getParent();
+        if (mBridgeController != null) mBridgeController.setCallbacks(null);
+        mVideoView.release();
+        parent.removeView(mVideoView);
+        final VideoView producer = new VideoView(this);
+        mVideoView = producer;
+        parent.addView(producer, 0, new FrameLayout.LayoutParams(-1, -1));
+        mBridgeController = new LiveEngineBridgeController(this);
+        mBridgeController.setCanChangePosition(false);
+        mBridgeController.setEnableInNormal(true);
+        mBridgeController.setGestureEnabled(true);
+        mBridgeController.setDoubleTapTogglePlayEnabled(false);
+        mBridgeController.setCallbacks(new LiveEngineBridgeController.Callbacks() {
+            @Override
+            public void onPlayStateChanged(int playState) {
+                mHandler.post(() -> {
+                    if (producer != mVideoView || isFinishing() || isDestroyed()) return;
+                    Runnable deliver = () -> deliverEngineState(session, playState);
+                    if (foreground) {
+                        deliver.run();
+                    } else if (playState == VideoView.STATE_ERROR || playState == VideoView.STATE_PLAYBACK_COMPLETED) {
+                        pendingEngineEvent = deliver;
+                    }
+                });
+            }
+
+            private void deliverEngineState(long boundSession, int playState) {
+                long now = SystemClock.elapsedRealtime();
+                boolean enginePlaying = mVideoView != null && mVideoView.isPlaying();
+                boolean isPlaying = producer.hasRenderedFirstFrame() && isLivePlayingState(playState, enginePlaying);
+                boolean isBuffering = isLiveBufferingState(playState);
+                boolean isError = playState == VideoView.STATE_ERROR
+                        || playState == VideoView.STATE_PLAYBACK_COMPLETED;
+
+                LivePlayerCommand cmd = mStateMachine.onEnginePlayStateChanged(
+                        boundSession,
+                        isPlaying,
+                        isBuffering,
+                        isError,
+                        now
+                );
+                renderOverlay();
+                executeCommand(cmd);
+            }
+
+            @Override
+            public void onSingleTap() {
+                mStateMachine.toggleChannelDrawer(SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onLongPress() {
+                mStateMachine.toggleSettingDrawer(SystemClock.elapsedRealtime());
+                renderOverlay();
+            }
+
+            @Override
+            public void onSwitchSource(int direction) {
+                LivePlayerCommand cmd = mStateMachine.switchSource(direction, SystemClock.elapsedRealtime());
+                renderOverlay();
+                executeCommand(cmd);
+            }
+        });
+        mVideoView.setVideoController(mBridgeController);
+        mVideoView.setProgressManager(null);
+    }
+
+    private void initBackHandler() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                LivePlayerCommand cmd = mStateMachine.onBackPressed(SystemClock.elapsedRealtime());
+                renderOverlay();
+                if (cmd instanceof LivePlayerCommand.ExitActivity) {
+                    finish();
+                }
+            }
+        });
+    }
+
+    private void initPreferences() {
+        livePlayerManager.init(mVideoView);
+        LivePreferencesSnapshot prefs = new LivePreferencesSnapshot(
+                livePlayerManager.getLivePlayerScale(),
+                livePlayerManager.getLivePlayerType(),
+                Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1),
+                Hawk.get(HawkConfig.LIVE_SHOW_TIME, false),
+                Hawk.get(HawkConfig.LIVE_SHOW_NET_SPEED, false),
+                Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false),
+                Hawk.get(HawkConfig.LIVE_CROSS_GROUP, false)
+        );
+        mStateMachine.updatePreferences(prefs);
+        if (prefs.getShowTime()) {
+            mStateMachine.updateClock(clockFormat.format(new Date()));
         }
-        else if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideSettingLayoutRun);
-            mHandler.post(mHideSettingLayoutRun);
+        if (prefs.getShowNetSpeed()) {
+            mStateMachine.updateNetSpeed(-1L);
         }
-        else {
-            mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
-            mHandler.removeCallbacks(mUpdateNetSpeedRun);
-            super.onBackPressed();
+        renderOverlay();
+    }
+
+    private void loadLiveChannels() {
+        loadGeneration++;
+        pendingLoad = null;
+        OkGo.getInstance().cancelTag(proxyTag);
+        mStateMachine.setLoading("正在加载直播频道...");
+        renderOverlay();
+
+        List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
+        if (list == null || list.isEmpty()) {
+            mStateMachine.onChannelsLoaded(new ArrayList<>(), "", SystemClock.elapsedRealtime());
+            renderOverlay();
+            return;
+        }
+
+        if (list.size() == 1 && list.get(0).getGroupName() != null
+                && list.get(0).getGroupName().startsWith("http://127.0.0.1")) {
+            loadProxyLives(list.get(0).getGroupName());
+        } else {
+            applyLoadedGroups(list);
+        }
+    }
+
+    private void loadProxyLives(String url) {
+        final int generation = loadGeneration;
+        OkGo.<String>get(url)
+                .tag(proxyTag)
+                .execute(new AbsCallback<String>() {
+                    @Override
+                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                        if (response.body() == null) {
+                            throw new IllegalStateException("直播频道响应为空");
+                        }
+                        return response.body().string();
+                    }
+
+                    @Override
+                    public void onSuccess(Response<String> response) {
+                        acceptLoad(generation, () -> {
+                            try {
+                                JsonArray lives = new Gson().fromJson(response.body(), JsonArray.class);
+                                ApiConfig.get().loadLives(lives);
+                                applyLoadedGroups(ApiConfig.get().getChannelGroupList());
+                            } catch (RuntimeException error) {
+                                mStateMachine.setLoadError("解析直播频道失败：" + error.getMessage());
+                                renderOverlay();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(Response<String> response) {
+                        acceptLoad(generation, () -> {
+                            mStateMachine.setLoadError("加载直播频道列表失败，请检查网络连接");
+                            renderOverlay();
+                        });
+                    }
+                });
+    }
+
+    private void acceptLoad(int generation, Runnable apply) {
+        mHandler.post(() -> {
+            if (generation != loadGeneration || isFinishing() || isDestroyed()) return;
+            if (foreground) apply.run(); else pendingLoad = apply;
+        });
+    }
+
+    private void applyLoadedGroups(@Nullable List<LiveChannelGroup> rawGroups) {
+        List<LiveGroupModel> models = new ArrayList<>();
+        if (rawGroups != null) {
+            for (int gIdx = 0; gIdx < rawGroups.size(); gIdx++) {
+                LiveChannelGroup grp = rawGroups.get(gIdx);
+                List<LiveChannelModel> chModels = new ArrayList<>();
+                List<LiveChannelItem> rawChannels = grp.getLiveChannels();
+                if (rawChannels != null) {
+                    for (int cIdx = 0; cIdx < rawChannels.size(); cIdx++) {
+                        LiveChannelItem ch = rawChannels.get(cIdx);
+                        List<String> urls = ch.getChannelUrls() != null
+                                ? new ArrayList<>(ch.getChannelUrls())
+                                : new ArrayList<>();
+                        List<String> names = ch.getChannelSourceNames() != null
+                                ? new ArrayList<>(ch.getChannelSourceNames())
+                                : new ArrayList<>();
+                        chModels.add(new LiveChannelModel(
+                                gIdx,
+                                cIdx,
+                                ch.getChannelNum(),
+                                ch.getChannelName() != null ? ch.getChannelName() : "",
+                                names,
+                                urls
+                        ));
+                    }
+                }
+                models.add(new LiveGroupModel(
+                        gIdx,
+                        grp.getGroupName() != null ? grp.getGroupName() : "",
+                        grp.getGroupPassword() != null ? grp.getGroupPassword() : "",
+                        chModels
+                ));
+            }
+        }
+        String lastChannel = Hawk.get(HawkConfig.LIVE_CHANNEL, "");
+        LivePlayerCommand cmd = mStateMachine.onChannelsLoaded(models, lastChannel, SystemClock.elapsedRealtime());
+        renderOverlay();
+        executeCommand(cmd);
+    }
+
+    void executeCommand(@Nullable LivePlayerCommand cmd) {
+        if (cmd == null) return;
+        if (cmd instanceof LivePlayerCommand.PlayStream) {
+            LivePlayerCommand.PlayStream ps = (LivePlayerCommand.PlayStream) cmd;
+            if (mVideoView == null) return;
+            replaceEngine(ps.getSessionId());
+            if (ps.getRequestedPlayerType() != null) {
+                livePlayerManager.changeLivePlayerType(mVideoView, ps.getRequestedPlayerType(), ps.getChannelName());
+            } else if (ps.isSourceSwitchOnly()) {
+                livePlayerManager.applyCurrentChannelPlayer(mVideoView);
+            } else {
+                livePlayerManager.getLiveChannelPlayer(mVideoView, ps.getChannelName());
+            }
+            if (!ps.isSourceSwitchOnly()) {
+                RoomAccess.savePreference(HawkConfig.LIVE_CHANNEL, ps.getChannelName());
+                // Sync per-channel remembered playerType & scale back to state machine
+                LivePreferencesSnapshot cur = mStateMachine.getState().getPreferences();
+                mStateMachine.updatePreferences(new LivePreferencesSnapshot(
+                        livePlayerManager.getLivePlayerScale(),
+                        livePlayerManager.getLivePlayerType(),
+                        cur.getTimeoutIndex(),
+                        cur.getShowTime(),
+                        cur.getShowNetSpeed(),
+                        cur.getChannelReverse(),
+                        cur.getCrossGroup()
+                ));
+                renderOverlay();
+            }
+            mVideoView.setUrl(ps.getUrl());
+            mVideoView.start();
+        } else if (cmd instanceof LivePlayerCommand.ApplyScale) {
+            LivePlayerCommand.ApplyScale sc = (LivePlayerCommand.ApplyScale) cmd;
+            if (mVideoView != null) {
+                livePlayerManager.changeLivePlayerScale(mVideoView, sc.getScaleType(), sc.getChannelName());
+            }
+        } else if (cmd instanceof LivePlayerCommand.SaveTimeoutIndex) {
+            RoomAccess.savePreference(HawkConfig.LIVE_CONNECT_TIMEOUT, ((LivePlayerCommand.SaveTimeoutIndex) cmd).getIndex());
+        } else if (cmd instanceof LivePlayerCommand.SavePreferenceToggle) {
+            LivePlayerCommand.SavePreferenceToggle pref = (LivePlayerCommand.SavePreferenceToggle) cmd;
+            switch (pref.getPrefIndex()) {
+                case 0:
+                    RoomAccess.savePreference(HawkConfig.LIVE_SHOW_TIME, pref.getEnabled());
+                    if (pref.getEnabled()) {
+                        mStateMachine.updateClock(clockFormat.format(new Date()));
+                        renderOverlay();
+                    }
+                    break;
+                case 1:
+                    RoomAccess.savePreference(HawkConfig.LIVE_SHOW_NET_SPEED, pref.getEnabled());
+                    if (pref.getEnabled() && mVideoView != null) {
+                        mStateMachine.updateNetSpeed(mVideoView.getTcpSpeed());
+                        renderOverlay();
+                    }
+                    break;
+                case 2:
+                    RoomAccess.savePreference(HawkConfig.LIVE_CHANNEL_REVERSE, pref.getEnabled());
+                    break;
+                case 3:
+                    RoomAccess.savePreference(HawkConfig.LIVE_CROSS_GROUP, pref.getEnabled());
+                    break;
+            }
+        } else if (cmd instanceof LivePlayerCommand.StopPlayback) {
+            if (mVideoView != null) {
+                replaceEngine(mStateMachine.getSessionId());
+            }
+        } else if (cmd instanceof LivePlayerCommand.ExitActivity) {
+            finish();
+        }
+    }
+
+    public static boolean isLivePlayingState(int playState, boolean enginePlaying) {
+        return playState == VideoView.STATE_PLAYING
+                || (playState == VideoView.STATE_BUFFERED && enginePlaying);
+    }
+
+    public static boolean isLiveBufferingState(int playState) {
+        return playState == VideoView.STATE_PREPARING
+                || playState == VideoView.STATE_PREPARED
+                || playState == VideoView.STATE_BUFFERING;
+    }
+
+    private void renderOverlay() {
+        if (mOverlayHost != null && mStateMachine != null) {
+            mOverlayHost.render(mStateMachine.getState());
         }
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+        if (mStateMachine == null) return super.dispatchKeyEvent(event);
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
             int keyCode = event.getKeyCode();
-            if (keyCode == KeyEvent.KEYCODE_MENU) {
-                showSettingGroup();
-            } else if (!isListOrSettingLayoutVisible()) {
+            boolean hasPassword = mStateMachine.getState().getPasswordPrompt() != null;
+            LiveDrawerMode drawer = mStateMachine.getState().getDrawerMode();
+
+            if (mStateMachine.getState().getLoadStatus() != LiveLoadStatus.Ready.INSTANCE) {
+                return super.dispatchKeyEvent(event);
+            }
+            if (!hasPassword && keyCode == KeyEvent.KEYCODE_MENU && mStateMachine.getState().getCanOpenSettingsMenu()) {
+                mStateMachine.toggleSettingDrawer(SystemClock.elapsedRealtime());
+                renderOverlay();
+                return true;
+            }
+            if (drawer == LiveDrawerMode.None && mStateMachine.getState().getStreamErrorBanner() != null) {
+                return super.dispatchKeyEvent(event);
+            }
+
+            if (mStateMachine.getState().getHandlesPlaybackKeys()) {
                 switch (keyCode) {
-                    case KeyEvent.KEYCODE_DPAD_UP:
-                        if (Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false))
-                            playNext();
-                        else
-                            playPrevious();
-                        break;
-                    case KeyEvent.KEYCODE_DPAD_DOWN:
-                        if (Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false))
-                            playPrevious();
-                        else
-                            playNext();
-                        break;
-                    case KeyEvent.KEYCODE_DPAD_LEFT:
-                        playPreSource();
-                        break;
-                    case KeyEvent.KEYCODE_DPAD_RIGHT:
-                        playNextSource();
-                        break;
+                    case KeyEvent.KEYCODE_DPAD_UP: {
+                        LivePlayerCommand cmd = mStateMachine.zapChannel(-1, SystemClock.elapsedRealtime(), true);
+                        renderOverlay();
+                        executeCommand(cmd);
+                        return true;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_DOWN: {
+                        LivePlayerCommand cmd = mStateMachine.zapChannel(1, SystemClock.elapsedRealtime(), true);
+                        renderOverlay();
+                        executeCommand(cmd);
+                        return true;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_LEFT: {
+                        LivePlayerCommand cmd = mStateMachine.switchSource(-1, SystemClock.elapsedRealtime());
+                        renderOverlay();
+                        executeCommand(cmd);
+                        return true;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_RIGHT: {
+                        LivePlayerCommand cmd = mStateMachine.switchSource(1, SystemClock.elapsedRealtime());
+                        renderOverlay();
+                        executeCommand(cmd);
+                        return true;
+                    }
                     case KeyEvent.KEYCODE_DPAD_CENTER:
                     case KeyEvent.KEYCODE_ENTER:
-                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                        showChannelList();
-                        break;
+                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: {
+                        mStateMachine.openChannelDrawer(SystemClock.elapsedRealtime());
+                        renderOverlay();
+                        return true;
+                    }
                 }
+            } else if (!hasPassword) {
+                mStateMachine.touchDrawerInteraction(SystemClock.elapsedRealtime());
             }
-        } else if (event.getAction() == KeyEvent.ACTION_UP) {
         }
         return super.dispatchKeyEvent(event);
     }
@@ -176,14 +604,34 @@ public class LivePlayActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (mVideoView != null) {
+        if (mStateMachine == null) return;
+        foreground = true;
+        mStateMachine.resumeConnectionDeadline(SystemClock.elapsedRealtime());
+        if (initialLoad) {
+            initialLoad = false;
+            loadLiveChannels();
+        } else if (pendingLoad != null) {
+            Runnable apply = pendingLoad;
+            pendingLoad = null;
+            apply.run();
+        } else if (pendingEngineEvent != null) {
+            Runnable deliver = pendingEngineEvent;
+            pendingEngineEvent = null;
+            deliver.run();
+        } else if (mVideoView != null) {
             mVideoView.resume();
         }
+        mHandler.postDelayed(mTickRunnable, TICK_INTERVAL_MS);
     }
-
 
     @Override
     protected void onPause() {
+        if (mStateMachine == null) {
+            super.onPause();
+            return;
+        }
+        foreground = false;
+        mHandler.removeCallbacks(mTickRunnable);
         super.onPause();
         if (mVideoView != null) {
             mVideoView.pause();
@@ -192,885 +640,20 @@ public class LivePlayActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
+        if (mStateMachine == null) {
+            super.onDestroy();
+            return;
+        }
+        loadGeneration++;
+        pendingLoad = null;
+        pendingEngineEvent = null;
+        OkGo.getInstance().cancelTag(proxyTag);
+        mHandler.removeCallbacksAndMessages(null);
         if (mVideoView != null) {
             mVideoView.release();
             mVideoView = null;
         }
-    }
-
-    private void showChannelList() {
-        if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideSettingLayoutRun);
-            mHandler.post(mHideSettingLayoutRun);
-        }
-        if (tvLeftChannelListLayout.getVisibility() == View.INVISIBLE) {
-            //重新载入上一次状态
-            liveChannelItemAdapter.setNewData(getLiveChannels(currentChannelGroupIndex));
-            if (currentLiveChannelIndex > -1)
-                mLiveChannelView.scrollToPosition(currentLiveChannelIndex);
-            mLiveChannelView.setSelection(currentLiveChannelIndex);
-            mChannelGroupView.scrollToPosition(currentChannelGroupIndex);
-            mChannelGroupView.setSelection(currentChannelGroupIndex);
-            mHandler.postDelayed(mFocusCurrentChannelAndShowChannelList, 200);
-        } else {
-            mHandler.removeCallbacks(mHideChannelListRun);
-            mHandler.post(mHideChannelListRun);
-        }
-    }
-
-    private Runnable mFocusCurrentChannelAndShowChannelList = new Runnable() {
-        @Override
-        public void run() {
-            if (mChannelGroupView.isScrolling() || mLiveChannelView.isScrolling() || mChannelGroupView.isComputingLayout() || mLiveChannelView.isComputingLayout()) {
-                mHandler.postDelayed(this, 100);
-            } else {
-                liveChannelGroupAdapter.setSelectedGroupIndex(currentChannelGroupIndex);
-                liveChannelItemAdapter.setSelectedChannelIndex(currentLiveChannelIndex);
-                RecyclerView.ViewHolder holder = mLiveChannelView.findViewHolderForAdapterPosition(currentLiveChannelIndex);
-                if (holder != null)
-                    holder.itemView.requestFocus();
-                tvLeftChannelListLayout.setVisibility(View.VISIBLE);
-                ViewObj viewObj = new ViewObj(tvLeftChannelListLayout, (ViewGroup.MarginLayoutParams) tvLeftChannelListLayout.getLayoutParams());
-                ObjectAnimator animator = ObjectAnimator.ofObject(viewObj, "marginLeft", new IntEvaluator(), -tvLeftChannelListLayout.getLayoutParams().width, 0);
-                animator.setDuration(200);
-                animator.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        super.onAnimationEnd(animation);
-                        mHandler.removeCallbacks(mHideChannelListRun);
-                        mHandler.postDelayed(mHideChannelListRun, 5000);
-                    }
-                });
-                animator.start();
-            }
-        }
-    };
-
-    private Runnable mHideChannelListRun = new Runnable() {
-        @Override
-        public void run() {
-            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) tvLeftChannelListLayout.getLayoutParams();
-            if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-                ViewObj viewObj = new ViewObj(tvLeftChannelListLayout, params);
-                ObjectAnimator animator = ObjectAnimator.ofObject(viewObj, "marginLeft", new IntEvaluator(), 0, -tvLeftChannelListLayout.getLayoutParams().width);
-                animator.setDuration(200);
-                animator.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        super.onAnimationEnd(animation);
-                        tvLeftChannelListLayout.setVisibility(View.INVISIBLE);
-                    }
-                });
-                animator.start();
-            }
-        }
-    };
-
-    private void showChannelInfo() {
-        tvChannelInfo.setText(String.format(Locale.getDefault(), "%d %s %s(%d/%d)", currentLiveChannelItem.getChannelNum(),
-                currentLiveChannelItem.getChannelName(), currentLiveChannelItem.getSourceName(),
-                currentLiveChannelItem.getSourceIndex() + 1, currentLiveChannelItem.getSourceNum()));
-
-        FrameLayout.LayoutParams lParams = new FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
-            lParams.gravity = Gravity.LEFT;
-            lParams.leftMargin = 60;
-            lParams.topMargin = 30;
-        } else {
-            lParams.gravity = Gravity.RIGHT;
-            lParams.rightMargin = 60;
-            lParams.topMargin = 30;
-        }
-        tvChannelInfo.setLayoutParams(lParams);
-
-        tvChannelInfo.setVisibility(View.VISIBLE);
-        mHandler.removeCallbacks(mHideChannelInfoRun);
-        mHandler.postDelayed(mHideChannelInfoRun, 3000);
-    }
-
-    private Runnable mHideChannelInfoRun = new Runnable() {
-        @Override
-        public void run() {
-            tvChannelInfo.setVisibility(View.INVISIBLE);
-        }
-    };
-
-    private boolean playChannel(int channelGroupIndex, int liveChannelIndex, boolean changeSource) {
-        if ((channelGroupIndex == currentChannelGroupIndex && liveChannelIndex == currentLiveChannelIndex && !changeSource)
-                || (changeSource && currentLiveChannelItem.getSourceNum() == 1)) {
-            showChannelInfo();
-            return true;
-        }
-        mVideoView.release();
-        if (!changeSource) {
-            currentChannelGroupIndex = channelGroupIndex;
-            currentLiveChannelIndex = liveChannelIndex;
-            currentLiveChannelItem = getLiveChannels(currentChannelGroupIndex).get(currentLiveChannelIndex);
-            Hawk.put(HawkConfig.LIVE_CHANNEL, currentLiveChannelItem.getChannelName());
-            livePlayerManager.getLiveChannelPlayer(mVideoView, currentLiveChannelItem.getChannelName());
-        }
-        mVideoView.setUrl(currentLiveChannelItem.getUrl());
-        showChannelInfo();
-        mVideoView.start();
-        return true;
-    }
-
-    private void playNext() {
-        if (!isCurrentLiveChannelValid()) return;
-        Integer[] groupChannelIndex = getNextChannel(1);
-        playChannel(groupChannelIndex[0], groupChannelIndex[1], false);
-    }
-
-    private void playPrevious() {
-        if (!isCurrentLiveChannelValid()) return;
-        Integer[] groupChannelIndex = getNextChannel(-1);
-        playChannel(groupChannelIndex[0], groupChannelIndex[1], false);
-    }
-
-    public void playPreSource() {
-        if (!isCurrentLiveChannelValid()) return;
-        currentLiveChannelItem.preSource();
-        playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
-    }
-
-    public void playNextSource() {
-        if (!isCurrentLiveChannelValid()) return;
-        currentLiveChannelItem.nextSource();
-        playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
-    }
-
-    //显示设置列表
-    private void showSettingGroup() {
-        if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideChannelListRun);
-            mHandler.post(mHideChannelListRun);
-        }
-        if (tvRightSettingLayout.getVisibility() == View.INVISIBLE) {
-            if (!isCurrentLiveChannelValid()) return;
-            //重新载入默认状态
-            loadCurrentSourceList();
-            liveSettingGroupAdapter.setNewData(liveSettingGroupList);
-            selectSettingGroup(0, false);
-            mSettingGroupView.scrollToPosition(0);
-            mSettingItemView.scrollToPosition(currentLiveChannelItem.getSourceIndex());
-            mHandler.postDelayed(mFocusAndShowSettingGroup, 200);
-        } else {
-            mHandler.removeCallbacks(mHideSettingLayoutRun);
-            mHandler.post(mHideSettingLayoutRun);
-        }
-    }
-
-    private Runnable mFocusAndShowSettingGroup = new Runnable() {
-        @Override
-        public void run() {
-            if (mSettingGroupView.isScrolling() || mSettingItemView.isScrolling() || mSettingGroupView.isComputingLayout() || mSettingItemView.isComputingLayout()) {
-                mHandler.postDelayed(this, 100);
-            } else {
-                RecyclerView.ViewHolder holder = mSettingGroupView.findViewHolderForAdapterPosition(0);
-                if (holder != null)
-                    holder.itemView.requestFocus();
-                tvRightSettingLayout.setVisibility(View.VISIBLE);
-                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) tvRightSettingLayout.getLayoutParams();
-                if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
-                    ViewObj viewObj = new ViewObj(tvRightSettingLayout, params);
-                    ObjectAnimator animator = ObjectAnimator.ofObject(viewObj, "marginRight", new IntEvaluator(), -tvRightSettingLayout.getLayoutParams().width, 0);
-                    animator.setDuration(200);
-                    animator.addListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            super.onAnimationEnd(animation);
-                            mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-                        }
-                    });
-                    animator.start();
-                }
-            }
-        }
-    };
-
-    private Runnable mHideSettingLayoutRun = new Runnable() {
-        @Override
-        public void run() {
-            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) tvRightSettingLayout.getLayoutParams();
-            if (tvRightSettingLayout.getVisibility() == View.VISIBLE) {
-                ViewObj viewObj = new ViewObj(tvRightSettingLayout, params);
-                ObjectAnimator animator = ObjectAnimator.ofObject(viewObj, "marginRight", new IntEvaluator(), 0, -tvRightSettingLayout.getLayoutParams().width);
-                animator.setDuration(200);
-                animator.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        super.onAnimationEnd(animation);
-                        tvRightSettingLayout.setVisibility(View.INVISIBLE);
-                        liveSettingGroupAdapter.setSelectedGroupIndex(-1);
-                    }
-                });
-                animator.start();
-            }
-        }
-    };
-
-    private void initVideoView() {
-        LiveController controller = new LiveController(this);
-        controller.setListener(new LiveController.LiveControlListener() {
-            @Override
-            public boolean singleTap() {
-                showChannelList();
-                return true;
-            }
-
-            @Override
-            public void longPress() {
-                showSettingGroup();
-            }
-
-            @Override
-            public void playStateChanged(int playState) {
-                switch (playState) {
-                    case VideoView.STATE_IDLE:
-                    case VideoView.STATE_PAUSED:
-                        break;
-                    case VideoView.STATE_PREPARED:
-                    case VideoView.STATE_BUFFERED:
-                    case VideoView.STATE_PLAYING:
-                        currentLiveChangeSourceTimes = 0;
-                        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
-                        break;
-                    case VideoView.STATE_ERROR:
-                    case VideoView.STATE_PLAYBACK_COMPLETED:
-                        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
-                        mHandler.post(mConnectTimeoutChangeSourceRun);
-                        break;
-                    case VideoView.STATE_PREPARING:
-                    case VideoView.STATE_BUFFERING:
-                        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
-                        mHandler.postDelayed(mConnectTimeoutChangeSourceRun, (Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5000);
-                        break;
-                }
-            }
-
-            @Override
-            public void changeSource(int direction) {
-                if (direction > 0)
-                    playNextSource();
-                else
-                    playPreSource();
-            }
-        });
-        controller.setCanChangePosition(false);
-        controller.setEnableInNormal(true);
-        controller.setGestureEnabled(true);
-        controller.setDoubleTapTogglePlayEnabled(false);
-        mVideoView.setVideoController(controller);
-        mVideoView.setProgressManager(null);
-    }
-
-    private Runnable mConnectTimeoutChangeSourceRun = new Runnable() {
-        @Override
-        public void run() {
-            currentLiveChangeSourceTimes++;
-            if (currentLiveChannelItem.getSourceNum() == currentLiveChangeSourceTimes) {
-                currentLiveChangeSourceTimes = 0;
-                Integer[] groupChannelIndex = getNextChannel(Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false) ? -1 : 1);
-                playChannel(groupChannelIndex[0], groupChannelIndex[1], false);
-            } else {
-                playNextSource();
-            }
-        }
-    };
-
-    private void initChannelGroupView() {
-        mChannelGroupView.setHasFixedSize(true);
-        mChannelGroupView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-
-        liveChannelGroupAdapter = new LiveChannelGroupAdapter();
-        mChannelGroupView.setAdapter(liveChannelGroupAdapter);
-        mChannelGroupView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
-                super.onScrollStateChanged(recyclerView, newState);
-                mHandler.removeCallbacks(mHideChannelListRun);
-                mHandler.postDelayed(mHideChannelListRun, 5000);
-            }
-        });
-
-        //电视
-        mChannelGroupView.setOnItemListener(new TvRecyclerView.OnItemListener() {
-            @Override
-            public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-            }
-
-            @Override
-            public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                selectChannelGroup(position, true, -1);
-            }
-
-            @Override
-            public void onItemClick(TvRecyclerView parent, View itemView, int position) {
-                if (isNeedInputPassword(position)) {
-                    showPasswordDialog(position, -1);
-                }
-            }
-        });
-
-        //手机/模拟器
-        liveChannelGroupAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
-            @Override
-            public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                FastClickCheckUtil.check(view);
-                selectChannelGroup(position, false, -1);
-            }
-        });
-    }
-
-    private void selectChannelGroup(int groupIndex, boolean focus, int liveChannelIndex) {
-        if (focus) {
-            liveChannelGroupAdapter.setFocusedGroupIndex(groupIndex);
-            liveChannelItemAdapter.setFocusedChannelIndex(-1);
-        }
-        if ((groupIndex > -1 && groupIndex != liveChannelGroupAdapter.getSelectedGroupIndex()) || isNeedInputPassword(groupIndex)) {
-            liveChannelGroupAdapter.setSelectedGroupIndex(groupIndex);
-            if (isNeedInputPassword(groupIndex)) {
-                showPasswordDialog(groupIndex, liveChannelIndex);
-                return;
-            }
-            loadChannelGroupDataAndPlay(groupIndex, liveChannelIndex);
-        }
-        if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideChannelListRun);
-            mHandler.postDelayed(mHideChannelListRun, 5000);
-        }
-    }
-
-    private void initLiveChannelView() {
-        mLiveChannelView.setHasFixedSize(true);
-        mLiveChannelView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-
-        liveChannelItemAdapter = new LiveChannelItemAdapter();
-        mLiveChannelView.setAdapter(liveChannelItemAdapter);
-        mLiveChannelView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
-                super.onScrollStateChanged(recyclerView, newState);
-                mHandler.removeCallbacks(mHideChannelListRun);
-                mHandler.postDelayed(mHideChannelListRun, 5000);
-            }
-        });
-
-        //电视
-        mLiveChannelView.setOnItemListener(new TvRecyclerView.OnItemListener() {
-            @Override
-            public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-            }
-
-            @Override
-            public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                if (position < 0) return;
-                liveChannelGroupAdapter.setFocusedGroupIndex(-1);
-                liveChannelItemAdapter.setFocusedChannelIndex(position);
-                mHandler.removeCallbacks(mHideChannelListRun);
-                mHandler.postDelayed(mHideChannelListRun, 5000);
-            }
-
-            @Override
-            public void onItemClick(TvRecyclerView parent, View itemView, int position) {
-                clickLiveChannel(position);
-            }
-        });
-
-        //手机/模拟器
-        liveChannelItemAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
-            @Override
-            public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                FastClickCheckUtil.check(view);
-                clickLiveChannel(position);
-            }
-        });
-    }
-
-    private void clickLiveChannel(int position) {
-        liveChannelItemAdapter.setSelectedChannelIndex(position);
-        playChannel(liveChannelGroupAdapter.getSelectedGroupIndex(), position, false);
-        if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-            mHandler.removeCallbacks(mHideChannelListRun);
-            mHandler.postDelayed(mHideChannelListRun, 5000);
-        }
-    }
-
-    private void initSettingGroupView() {
-        mSettingGroupView.setHasFixedSize(true);
-        mSettingGroupView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-
-        liveSettingGroupAdapter = new LiveSettingGroupAdapter();
-        mSettingGroupView.setAdapter(liveSettingGroupAdapter);
-        mSettingGroupView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
-                super.onScrollStateChanged(recyclerView, newState);
-                mHandler.removeCallbacks(mHideSettingLayoutRun);
-                mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-            }
-        });
-
-        //电视
-        mSettingGroupView.setOnItemListener(new TvRecyclerView.OnItemListener() {
-            @Override
-            public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-            }
-
-            @Override
-            public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                selectSettingGroup(position, true);
-            }
-
-            @Override
-            public void onItemClick(TvRecyclerView parent, View itemView, int position) {
-            }
-        });
-
-        //手机/模拟器
-        liveSettingGroupAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
-            @Override
-            public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                FastClickCheckUtil.check(view);
-                selectSettingGroup(position, false);
-            }
-        });
-    }
-
-    private void selectSettingGroup(int position, boolean focus) {
-        if (!isCurrentLiveChannelValid()) return;
-        if (focus) {
-            liveSettingGroupAdapter.setFocusedGroupIndex(position);
-            liveSettingItemAdapter.setFocusedItemIndex(-1);
-        }
-        if (position == liveSettingGroupAdapter.getSelectedGroupIndex() || position < -1)
-            return;
-
-        liveSettingGroupAdapter.setSelectedGroupIndex(position);
-        liveSettingItemAdapter.setNewData(liveSettingGroupList.get(position).getLiveSettingItems());
-
-        switch (position) {
-            case 0:
-                liveSettingItemAdapter.selectItem(currentLiveChannelItem.getSourceIndex(), true, false);
-                break;
-            case 1:
-                liveSettingItemAdapter.selectItem(livePlayerManager.getLivePlayerScale(), true, true);
-                break;
-            case 2:
-                liveSettingItemAdapter.selectItem(livePlayerManager.getLivePlayerType() == PlayerType.SYSTEM ? 0 : 1, true, true);
-                break;
-        }
-        int scrollToPosition = liveSettingItemAdapter.getSelectedItemIndex();
-        if (scrollToPosition < 0) scrollToPosition = 0;
-        mSettingItemView.scrollToPosition(scrollToPosition);
-        mHandler.removeCallbacks(mHideSettingLayoutRun);
-        mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-    }
-
-    private void initSettingItemView() {
-        mSettingItemView.setHasFixedSize(true);
-        mSettingItemView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-
-        liveSettingItemAdapter = new LiveSettingItemAdapter();
-        mSettingItemView.setAdapter(liveSettingItemAdapter);
-        mSettingItemView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
-                super.onScrollStateChanged(recyclerView, newState);
-                mHandler.removeCallbacks(mHideSettingLayoutRun);
-                mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-            }
-        });
-
-        //电视
-        mSettingItemView.setOnItemListener(new TvRecyclerView.OnItemListener() {
-            @Override
-            public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-            }
-
-            @Override
-            public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                if (position < 0) return;
-                liveSettingGroupAdapter.setFocusedGroupIndex(-1);
-                liveSettingItemAdapter.setFocusedItemIndex(position);
-                mHandler.removeCallbacks(mHideSettingLayoutRun);
-                mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-            }
-
-            @Override
-            public void onItemClick(TvRecyclerView parent, View itemView, int position) {
-                clickSettingItem(position);
-            }
-        });
-
-        //手机/模拟器
-        liveSettingItemAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
-            @Override
-            public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                FastClickCheckUtil.check(view);
-                clickSettingItem(position);
-            }
-        });
-    }
-
-    private void clickSettingItem(int position) {
-        int settingGroupIndex = liveSettingGroupAdapter.getSelectedGroupIndex();
-        if (settingGroupIndex < 4) {
-            if (position == liveSettingItemAdapter.getSelectedItemIndex())
-                return;
-            liveSettingItemAdapter.selectItem(position, true, true);
-        }
-        switch (settingGroupIndex) {
-            case 0://线路切换
-                currentLiveChannelItem.setSourceIndex(position);
-                playChannel(currentChannelGroupIndex, currentLiveChannelIndex,true);
-                break;
-            case 1://画面比例
-                livePlayerManager.changeLivePlayerScale(mVideoView, position, currentLiveChannelItem.getChannelName());
-                break;
-            case 2://播放解码
-                mVideoView.release();
-                livePlayerManager.changeLivePlayerType(mVideoView, position == 0 ? PlayerType.SYSTEM : PlayerType.MEDIA3, currentLiveChannelItem.getChannelName());
-                mVideoView.setUrl(currentLiveChannelItem.getUrl());
-                mVideoView.start();
-                break;
-            case 3://超时换源
-                Hawk.put(HawkConfig.LIVE_CONNECT_TIMEOUT, position);
-                break;
-            case 4://超时换源
-                boolean select = false;
-                switch (position) {
-                    case 0:
-                        select = !Hawk.get(HawkConfig.LIVE_SHOW_TIME, false);
-                        Hawk.put(HawkConfig.LIVE_SHOW_TIME, select);
-                        showTime();
-                        break;
-                    case 1:
-                        select = !Hawk.get(HawkConfig.LIVE_SHOW_NET_SPEED, false);
-                        Hawk.put(HawkConfig.LIVE_SHOW_NET_SPEED, select);
-                        showNetSpeed();
-                        break;
-                    case 2:
-                        select = !Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false);
-                        Hawk.put(HawkConfig.LIVE_CHANNEL_REVERSE, select);
-                        break;
-                    case 3:
-                        select = !Hawk.get(HawkConfig.LIVE_CROSS_GROUP, false);
-                        Hawk.put(HawkConfig.LIVE_CROSS_GROUP, select);
-                        break;
-                }
-                liveSettingItemAdapter.selectItem(position, select, false);
-                break;
-        }
-        mHandler.removeCallbacks(mHideSettingLayoutRun);
-        mHandler.postDelayed(mHideSettingLayoutRun, 5000);
-    }
-
-    private void initLiveChannelList() {
-        List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-        if (list.isEmpty()) {
-            Toast.makeText(App.getInstance(), "频道列表为空", Toast.LENGTH_SHORT).show();
-            finish();
-            return;
-        }
-
-        if (list.size() == 1 && list.get(0).getGroupName().startsWith("http://127.0.0.1")) {
-            showLoading();
-            loadProxyLives(list.get(0).getGroupName());
-        }
-        else {
-            liveChannelGroupList.clear();
-            liveChannelGroupList.addAll(list);
-            showSuccess();
-            initLiveState();
-        }
-    }
-
-    public void loadProxyLives(String url) {
-        OkGo.<String>get(url).execute(new AbsCallback<String>() {
-
-            @Override
-            public String convertResponse(okhttp3.Response response) throws Throwable {
-                return response.body().string();
-            }
-
-            @Override
-            public void onSuccess(Response<String> response) {
-                JsonArray livesArray = new Gson().fromJson(response.body(), JsonArray.class);
-                ApiConfig.get().loadLives(livesArray);
-                List<LiveChannelGroup> list = ApiConfig.get().getChannelGroupList();
-                if (list.isEmpty()) {
-                    Toast.makeText(App.getInstance(), "频道列表为空", Toast.LENGTH_SHORT).show();
-                    finish();
-                    return;
-                }
-                liveChannelGroupList.clear();
-                liveChannelGroupList.addAll(list);
-
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        LivePlayActivity.this.showSuccess();
-                        initLiveState();
-                    }
-                });
-            }
-        });
-    }
-
-    private void initLiveState() {
-        String lastChannelName = Hawk.get(HawkConfig.LIVE_CHANNEL, "");
-
-        int lastChannelGroupIndex = -1;
-        int lastLiveChannelIndex = -1;
-        for (LiveChannelGroup liveChannelGroup : liveChannelGroupList) {
-            for (LiveChannelItem liveChannelItem : liveChannelGroup.getLiveChannels()) {
-                if (liveChannelItem.getChannelName().equals(lastChannelName)) {
-                    lastChannelGroupIndex = liveChannelGroup.getGroupIndex();
-                    lastLiveChannelIndex = liveChannelItem.getChannelIndex();
-                    break;
-                }
-            }
-            if (lastChannelGroupIndex != -1) break;
-        }
-        if (lastChannelGroupIndex == -1) {
-            lastChannelGroupIndex = getFirstNoPasswordChannelGroup();
-            if (lastChannelGroupIndex == -1)
-                lastChannelGroupIndex = 0;
-            lastLiveChannelIndex = 0;
-        }
-
-        livePlayerManager.init(mVideoView);
-        showTime();
-        showNetSpeed();
-        tvLeftChannelListLayout.setVisibility(View.INVISIBLE);
-        tvRightSettingLayout.setVisibility(View.INVISIBLE);
-
-        liveChannelGroupAdapter.setNewData(liveChannelGroupList);
-        selectChannelGroup(lastChannelGroupIndex, false, lastLiveChannelIndex);
-    }
-
-    private boolean isListOrSettingLayoutVisible() {
-        return tvLeftChannelListLayout.getVisibility() == View.VISIBLE || tvRightSettingLayout.getVisibility() == View.VISIBLE;
-    }
-
-    private void initLiveSettingGroupList() {
-        ArrayList<String> groupNames = new ArrayList<>(Arrays.asList("线路选择", "画面比例", "播放器", "超时换源", "偏好设置"));
-        ArrayList<ArrayList<String>> itemsArrayList = new ArrayList<>();
-        ArrayList<String> sourceItems = new ArrayList<>();
-        ArrayList<String> scaleItems = new ArrayList<>(Arrays.asList("默认", "16:9", "4:3", "填充", "原始", "裁剪"));
-        ArrayList<String> playerDecoderItems = new ArrayList<>(Arrays.asList("系统", "Media3"));
-        ArrayList<String> timeoutItems = new ArrayList<>(Arrays.asList("5s", "10s", "15s", "20s", "25s", "30s"));
-        ArrayList<String> personalSettingItems = new ArrayList<>(Arrays.asList("显示时间", "显示网速", "换台反转", "跨选分类"));
-        itemsArrayList.add(sourceItems);
-        itemsArrayList.add(scaleItems);
-        itemsArrayList.add(playerDecoderItems);
-        itemsArrayList.add(timeoutItems);
-        itemsArrayList.add(personalSettingItems);
-
-        liveSettingGroupList.clear();
-        for (int i = 0; i < groupNames.size(); i++) {
-            LiveSettingGroup liveSettingGroup = new LiveSettingGroup();
-            ArrayList<LiveSettingItem> liveSettingItemList = new ArrayList<>();
-            liveSettingGroup.setGroupIndex(i);
-            liveSettingGroup.setGroupName(groupNames.get(i));
-            for (int j = 0; j < itemsArrayList.get(i).size(); j++) {
-                LiveSettingItem liveSettingItem = new LiveSettingItem();
-                liveSettingItem.setItemIndex(j);
-                liveSettingItem.setItemName(itemsArrayList.get(i).get(j));
-                liveSettingItemList.add(liveSettingItem);
-            }
-            liveSettingGroup.setLiveSettingItems(liveSettingItemList);
-            liveSettingGroupList.add(liveSettingGroup);
-        }
-        liveSettingGroupList.get(3).getLiveSettingItems().get(Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1)).setItemSelected(true);
-        liveSettingGroupList.get(4).getLiveSettingItems().get(0).setItemSelected(Hawk.get(HawkConfig.LIVE_SHOW_TIME, false));
-        liveSettingGroupList.get(4).getLiveSettingItems().get(1).setItemSelected(Hawk.get(HawkConfig.LIVE_SHOW_NET_SPEED, false));
-        liveSettingGroupList.get(4).getLiveSettingItems().get(2).setItemSelected(Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false));
-        liveSettingGroupList.get(4).getLiveSettingItems().get(3).setItemSelected(Hawk.get(HawkConfig.LIVE_CROSS_GROUP, false));
-    }
-
-    private void loadCurrentSourceList() {
-        ArrayList<String> currentSourceNames = currentLiveChannelItem.getChannelSourceNames();
-        ArrayList<LiveSettingItem> liveSettingItemList = new ArrayList<>();
-        for (int j = 0; j < currentSourceNames.size(); j++) {
-            LiveSettingItem liveSettingItem = new LiveSettingItem();
-            liveSettingItem.setItemIndex(j);
-            liveSettingItem.setItemName(currentSourceNames.get(j));
-            liveSettingItemList.add(liveSettingItem);
-        }
-        liveSettingGroupList.get(0).setLiveSettingItems(liveSettingItemList);
-    }
-
-    void showTime() {
-        if (Hawk.get(HawkConfig.LIVE_SHOW_TIME, false)) {
-            mHandler.post(mUpdateTimeRun);
-            tvTime.setVisibility(View.VISIBLE);
-        } else {
-            mHandler.removeCallbacks(mUpdateTimeRun);
-            tvTime.setVisibility(View.GONE);
-        }
-    }
-
-    private Runnable mUpdateTimeRun = new Runnable() {
-        @Override
-        public void run() {
-            Date day=new Date();
-            SimpleDateFormat df = new SimpleDateFormat("HH:mm:ss");
-            tvTime.setText(df.format(day));
-            mHandler.postDelayed(this, 1000);
-        }
-    };
-
-    private void showNetSpeed() {
-        if (Hawk.get(HawkConfig.LIVE_SHOW_NET_SPEED, false)) {
-            mHandler.post(mUpdateNetSpeedRun);
-            tvNetSpeed.setVisibility(View.VISIBLE);
-        } else {
-            mHandler.removeCallbacks(mUpdateNetSpeedRun);
-            tvNetSpeed.setVisibility(View.GONE);
-        }
-    }
-
-    private Runnable mUpdateNetSpeedRun = new Runnable() {
-        @Override
-        public void run() {
-            if (mVideoView == null) return;
-            long bytesPerSecond = mVideoView.getTcpSpeed();
-            if (bytesPerSecond < 0) {
-                tvNetSpeed.setText("网速不可用");
-            } else if (bytesPerSecond < 1024 * 1024) {
-                tvNetSpeed.setText(String.format("%.1f KB/s", bytesPerSecond / 1024.0));
-            } else {
-                tvNetSpeed.setText(String.format("%.2f MB/s", bytesPerSecond / (1024.0 * 1024.0)));
-            }
-            mHandler.postDelayed(this, 1000);
-        }
-    };
-
-    private void showPasswordDialog(int groupIndex, int liveChannelIndex) {
-        if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE)
-            mHandler.removeCallbacks(mHideChannelListRun);
-
-        LivePasswordDialog dialog = new LivePasswordDialog(this);
-        dialog.setOnListener(new LivePasswordDialog.OnListener() {
-            @Override
-            public void onChange(String password) {
-                if (password.equals(liveChannelGroupList.get(groupIndex).getGroupPassword())) {
-                    channelGroupPasswordConfirmed.add(groupIndex);
-                    loadChannelGroupDataAndPlay(groupIndex, liveChannelIndex);
-                } else {
-                    Toast.makeText(App.getInstance(), "密码错误", Toast.LENGTH_SHORT).show();
-                }
-
-                if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE)
-                    mHandler.postDelayed(mHideChannelListRun, 5000);
-            }
-
-            @Override
-            public void onCancel() {
-                if (tvLeftChannelListLayout.getVisibility() == View.VISIBLE) {
-                    int groupIndex = liveChannelGroupAdapter.getSelectedGroupIndex();
-                    liveChannelItemAdapter.setNewData(getLiveChannels(groupIndex));
-                }
-            }
-        });
-        dialog.show();
-    }
-
-    private void loadChannelGroupDataAndPlay(int groupIndex, int liveChannelIndex) {
-        liveChannelItemAdapter.setNewData(getLiveChannels(groupIndex));
-        if (groupIndex == currentChannelGroupIndex) {
-            if (currentLiveChannelIndex > -1)
-                mLiveChannelView.scrollToPosition(currentLiveChannelIndex);
-            liveChannelItemAdapter.setSelectedChannelIndex(currentLiveChannelIndex);
-        }
-        else {
-            mLiveChannelView.scrollToPosition(0);
-            liveChannelItemAdapter.setSelectedChannelIndex(-1);
-        }
-
-        if (liveChannelIndex > -1) {
-            clickLiveChannel(liveChannelIndex);
-            mChannelGroupView.scrollToPosition(groupIndex);
-            mLiveChannelView.scrollToPosition(liveChannelIndex);
-            playChannel(groupIndex, liveChannelIndex, false);
-        }
-    }
-
-    private boolean isNeedInputPassword(int groupIndex) {
-        return !liveChannelGroupList.get(groupIndex).getGroupPassword().isEmpty()
-                && !isPasswordConfirmed(groupIndex);
-    }
-
-    private boolean isPasswordConfirmed(int groupIndex) {
-        for (Integer confirmedNum : channelGroupPasswordConfirmed) {
-            if (confirmedNum == groupIndex)
-                return true;
-        }
-        return false;
-    }
-
-    private ArrayList<LiveChannelItem> getLiveChannels(int groupIndex) {
-        if (!isNeedInputPassword(groupIndex)) {
-            return liveChannelGroupList.get(groupIndex).getLiveChannels();
-        } else {
-            return new ArrayList<>();
-        }
-    }
-
-    private Integer[] getNextChannel(int direction) {
-        int channelGroupIndex = currentChannelGroupIndex;
-        int liveChannelIndex = currentLiveChannelIndex;
-
-        //跨选分组模式下跳过加密频道分组（遥控器上下键换台/超时换源）
-        if (direction > 0) {
-            liveChannelIndex++;
-            if (liveChannelIndex >= getLiveChannels(channelGroupIndex).size()) {
-                liveChannelIndex = 0;
-                if (Hawk.get(HawkConfig.LIVE_CROSS_GROUP, false)) {
-                    do {
-                        channelGroupIndex++;
-                        if (channelGroupIndex >= liveChannelGroupList.size())
-                            channelGroupIndex = 0;
-                    } while (!liveChannelGroupList.get(channelGroupIndex).getGroupPassword().isEmpty() || channelGroupIndex == currentChannelGroupIndex);
-                }
-            }
-        } else {
-            liveChannelIndex--;
-            if (liveChannelIndex < 0) {
-                if (Hawk.get(HawkConfig.LIVE_CROSS_GROUP, false)) {
-                    do {
-                        channelGroupIndex--;
-                        if (channelGroupIndex < 0)
-                            channelGroupIndex = liveChannelGroupList.size() - 1;
-                    } while (!liveChannelGroupList.get(channelGroupIndex).getGroupPassword().isEmpty() || channelGroupIndex == currentChannelGroupIndex);
-                }
-                liveChannelIndex = getLiveChannels(channelGroupIndex).size() - 1;
-            }
-        }
-
-        Integer[] groupChannelIndex = new Integer[2];
-        groupChannelIndex[0] = channelGroupIndex;
-        groupChannelIndex[1] = liveChannelIndex;
-
-        return groupChannelIndex;
-    }
-
-    private int getFirstNoPasswordChannelGroup() {
-        for (LiveChannelGroup liveChannelGroup : liveChannelGroupList) {
-            if (liveChannelGroup.getGroupPassword().isEmpty())
-                return liveChannelGroup.getGroupIndex();
-        }
-        return -1;
-    }
-
-    private boolean isCurrentLiveChannelValid() {
-        if (currentLiveChannelItem == null) {
-            Toast.makeText(App.getInstance(), "请先选择频道", Toast.LENGTH_SHORT).show();
-            return false;
-        }
-        return true;
+        AppManager.getInstance().finishActivity(this);
+        super.onDestroy();
     }
 }
